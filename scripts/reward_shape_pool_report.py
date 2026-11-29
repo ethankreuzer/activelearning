@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -104,7 +105,9 @@ def read_scored_samples(path: Path) -> list[dict[str, str]]:
     Returns
     -------
     list of dict
-        One mapping per pooled molecule, as written.
+        One mapping per molecule that was eligible for selection. For a file
+        that stores a log acquisition, ``acquisition_score`` is filled with its
+        exponential, and rows the pool filter removed are left out.
 
     Raises
     ------
@@ -115,14 +118,33 @@ def read_scored_samples(path: Path) -> list[dict[str, str]]:
         reader = csv.DictReader(handle)
         if reader.fieldnames is None:
             raise ValueError(f"{path} has no header row.")
-        required = {"x", "acquisition_score", "selected"}
-        missing = required - set(reader.fieldnames)
+        fields = set(reader.fieldnames)
+        log_column = next(
+            (name for name in ("log_gibbon", "log_acquisition") if name in fields),
+            None,
+        )
+        required = {"x", "selected"}
+        if log_column is None:
+            required.add("acquisition_score")
+        missing = required - fields
         if missing:
             raise ValueError(
                 f"{path} is missing required columns: {sorted(missing)}. "
                 "It must come from a run whose selector reported its scores."
             )
-        return list(reader)
+        rows = list(reader)
+    if log_column is None:
+        return rows
+    return [
+        {
+            **row,
+            "acquisition_score": str(math.exp(float(row[log_column])))
+            if row[log_column]
+            else "",
+        }
+        for row in rows
+        if row.get("passes_sa_filter") != "False"
+    ]
 
 
 def read_scored_pool(path: Path) -> dict[str, dict[str, str]]:

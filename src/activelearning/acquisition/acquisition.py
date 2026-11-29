@@ -1,5 +1,6 @@
+import math
 from abc import ABC
-from typing import Callable, Iterable, Literal, Optional
+from typing import Callable, ClassVar, Iterable, Literal, Optional
 
 from activelearning.runtime import ALRuntimeMixin
 from activelearning.surrogate.surrogate import Surrogate
@@ -37,6 +38,9 @@ class Acquisition(ABC, ALRuntimeMixin):
     Implementations should clearly document their surrogate requirements and
     validate compatibility in ``update()``.
     """
+
+    #: Name of the :meth:`log_score` column in ``scored_samples.csv``.
+    log_score_column: ClassVar[str] = "log_acquisition"
 
     def __init__(self) -> None:
         self._surrogate: Optional[Surrogate] = None
@@ -127,6 +131,35 @@ class Acquisition(ABC, ALRuntimeMixin):
         raise NotImplementedError(
             f"{self.__class__.__name__} does not support singleton scoring."
         )
+
+    def log_score(self, candidates: Iterable[Candidate]) -> list[float]:
+        """Return the natural log of each candidate's singleton score.
+
+        This default takes the logarithm of :meth:`score`, so a score that
+        already underflowed to zero comes back as ``-inf``. Acquisitions that
+        can compute the logarithm directly should override it.
+
+        Parameters
+        ----------
+        candidates : Iterable[Candidate]
+            Candidates to score one by one.
+
+        Returns
+        -------
+        result : list[float]
+            Log scores in input order: ``-inf`` for a zero score and ``nan``
+            for a negative one, which has no logarithm. Scores that are
+            already on the log scale are returned unchanged.
+        """
+        scores = self.score(candidates)
+        if self.score_scale == "log":
+            return list(scores)
+        return [
+            math.log(score)
+            if score > 0.0
+            else (-math.inf if score == 0.0 else math.nan)
+            for score in scores
+        ]
 
     def score_batches(
         self,

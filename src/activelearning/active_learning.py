@@ -263,15 +263,17 @@ def active_learning(
             # Remove ineligible candidates before ANY selection strategy runs,
             # so the constraint does not depend on how the selector ranks. The
             # run's sampled_candidates record below is the filtered pool too,
-            # so the selector's recorded indices keep indexing the list that
-            # is saved; the sampler's own pool_log_path CSV still holds the
-            # full pool.
+            # so the selector's recorded indices index that list. The full pool
+            # and who passed are kept for the run writer's scored CSV.
+            proposed_samples = samples
+            passed_pool_filter: tuple[bool, ...] | None = None
             num_proposed = len(samples)
             num_filtered_out: int | None = None
             if pool_filter is not None:
                 with profile_operation(profiling, "pool_filter/filter"):
                     filtered = pool_filter(samples)
                 samples = filtered.kept
+                passed_pool_filter = filtered.passed
                 num_filtered_out = filtered.removed
                 _logger.info(
                     "Pool filter (SA < %s) removed %d/%d candidate(s); %d remain.",
@@ -444,12 +446,11 @@ def active_learning(
                 **docked_chemistry,
             }
 
-            # What the surrogate predicted for every molecule in the pool, for
-            # the round's scored_samples.csv: the acquisition score and the
-            # docking result are recorded there, but not the posterior the
-            # acquisition was computed from. Only when a writer will persist
-            # them, because this is a second pass over the pool and nothing else
-            # reads it.
+            # What the surrogate predicted for every proposed molecule, the
+            # filtered-out ones included, for the round's scored_samples.csv:
+            # the posterior the acquisition was computed from. Only when a
+            # writer will persist them, because this is a second pass over the
+            # pool and nothing else reads it.
             sampled_means: list[float] | None = None
             sampled_stds: list[float] | None = None
             # The TOTAL sd as well. `sampled_stds` is the LATENT one, which
@@ -461,7 +462,7 @@ def active_learning(
             sampled_total_stds: list[float] | None = None
             if getattr(run_writer, "write_sample_scores", False):
                 with profile_operation(profiling, "surrogate/predict_pool"):
-                    pool_predictions = predict_pool(surrogate, samples)
+                    pool_predictions = predict_pool(surrogate, proposed_samples)
                 if pool_predictions is None:
                     _logger.warning(
                         "Round %d: the surrogate could not predict the sampled "
@@ -474,6 +475,27 @@ def active_learning(
                         sampled_stds,
                         sampled_total_stds,
                     ) = pool_predictions
+
+            # The log acquisition of the same molecules, for the same file.
+            # Scored after selection and apart from it, so the molecules the
+            # filter removed can never be selected.
+            pool_log_scores: list[float] | None = None
+            if (
+                getattr(run_writer, "write_sample_scores", False)
+                and selection_scores is not None
+            ):
+                with profile_operation(profiling, "acquisition/log_score_pool"):
+                    try:
+                        pool_log_scores = acquisition.log_score(proposed_samples)
+                    except Exception:
+                        # The docking is already paid for: losing this column
+                        # must not lose the round.
+                        _logger.warning(
+                            "Round %d: could not compute log acquisition scores, "
+                            "so scored_samples.csv has none.",
+                            num_rounds,
+                            exc_info=True,
+                        )
 
             preliminary_record = RoundRecord(
                 round_index=num_rounds,
@@ -492,6 +514,12 @@ def active_learning(
                 profiling=profiling,
                 diagnostics={},
                 selection_scores=selection_scores,
+                proposed_candidates=proposed_samples,
+                passed_pool_filter=passed_pool_filter,
+                log_scores=pool_log_scores,
+                log_score_column=getattr(
+                    acquisition, "log_score_column", "log_acquisition"
+                ),
                 sampled_means=sampled_means,
                 sampled_stds=sampled_stds,
                 sampled_total_stds=sampled_total_stds,

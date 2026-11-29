@@ -82,19 +82,21 @@ wandb sync outputs/ampc/single_fidelity_al/<run_name>/wandb/offline-run-*
 
 ### 2.1 `artifacts/acquisition/general/round_NNNN/scored_samples.csv`
 
-One row per generated molecule — 100,001 lines for a 100k pool. The single
-most useful file in the run.
+One row per generated molecule, **before** the SA filter — 100,001 lines for a
+100k pool. The single most useful file in the run.
+
+> **Layout changed on 2026-11-29.** Earlier runs hold only the molecules that
+> passed the SA filter, with `acquisition_score` (value scale) and
+> `ranking_score` instead of `log_gibbon` and `passes_sa_filter`.
 
 | Column | Meaning |
 |---|---|
 | `sample_index` | Position in the pool, and the row's index in `generated_pool_round_NNNN.csv` |
 | `x` | **The SMILES.** Named `x` as the framework's generic design-space variable |
 | `fidelity` | Always 1 in single-fidelity runs |
-| `acquisition_score` | GIBBON acquisition, **value scale**. Underflows toward 0 in the tail |
-| `reward_input_score` | `max(log(acq), log_score_floor)` — what the policy was actually trained against, and what `sampler/s3gfn/reward/trajectory` charts. Bounded by the floor and 0 |
-| `ranking_score` | What the selector ranked on. Equals `acquisition_score` under `CostAwareSelector` with uniform cost |
+| `log_gibbon` | Natural log of GIBBON, computed without exponentiating first, so it does not underflow. **Not** clipped at the reward floor or scaled by `beta`; the policy trained on `beta * max(log_gibbon, log_score_floor)`. Named `log_acquisition` for other acquisitions |
+| `passes_sa_filter` | `True`/`False`. Only `True` rows were eligible for selection. Absent when no pool filter is configured |
 | `selected` | `True`/`False` |
-| `selection_rank` | Rank at which it was picked; empty if not selected |
 | `y` | Oracle score. **Populated only for selected rows**; empty for the rest, which were never docked |
 | `gp_mean` | Posterior mean |
 | `gp_std` | Posterior sd **excluding** observation noise — the **latent** sd, which is what GIBBON consumed |
@@ -103,10 +105,8 @@ most useful file in the run.
 
 `selected_samples.csv` has **identical columns**, filtered to selected rows.
 
-> Both files are written in **pool order**, not selection order. One pass over
-> the pool mirrors selected rows into the second file. `selection_rank` is what
-> carries selection order — the first row of `selected_samples.csv` is *not*
-> the top pick.
+> Both files are written in **pool order**, not selection order. The first row
+> of `selected_samples.csv` is *not* the top pick.
 
 **Latent vs total, and which to use.** The latent variance is uncertainty
 about the true function value `f(x)`; it shrinks toward 0 near training data.
@@ -457,17 +457,14 @@ commit and config give a statistically similar run, not the same one.
 ~95,000 of the 100,000 rows have an empty `y` because they were never docked.
 That is not missing data.
 
-### 6.7 `acquisition_score` has been through `exp()`
+### 6.7 Older files store `acquisition_score`, which has been through `exp()`
 
-The config sets `log_space: true, log_output: false`: GIBBON computes the
-information gain in log space, then exponentiates back to a value. Rows deep in
-the tail underflow to exactly `0.0`, at which point the log is unrecoverable.
-
-Use `reward_input_score` for anything on the reward scale. Note that the floor
-bites long before underflow does: at `log_score_floor: -150` the floor is a
-score of `7.2e-66`, while float64 underflow starts near `1e-308`. A row at
-`1.4e-69` is already at the floor, and is reward-identical to one at `1e-200`
-or `0`.
+This applies to `scored_samples.csv` from before 2026-11-29 and to
+`training_samples_round_NNNN.csv.gz`. The config sets `log_space: true,
+log_output: false`: GIBBON computes the information gain in log space, then
+exponentiates back to a value. Rows deep in the tail underflow to exactly
+`0.0`, at which point the log is unrecoverable. Newer `scored_samples.csv`
+files store `log_gibbon`, taken before that step.
 
 ### 6.8 The archive is reconstructible, not stored
 

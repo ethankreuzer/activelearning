@@ -462,6 +462,48 @@ def test_sf_wrapper_log_output_is_log_of_log_space(
     np.testing.assert_allclose(np.exp(s_log), s_value, rtol=1e-10)
 
 
+@pytest.mark.parametrize("log_space", [True, False])
+def test_log_score_matches_log_of_score_and_leaves_scoring_unchanged(
+    sf_observations: list[Observation], candidates: list[Candidate], log_space: bool
+) -> None:
+    surrogate = _sf_surrogate(sf_observations)
+    acq = QLowerBoundMaxValueEntropy(
+        candidate_set_spec=TrainDataCandidateSetSpec(), log_space=log_space
+    )
+    before = np.array(_score(acq, surrogate, sf_observations, candidates))
+    botorch_object = acq._botorch_acqf
+
+    logs = np.array(acq.log_score(candidates))
+
+    representable = before > 1e-6
+    assert representable.any()
+    np.testing.assert_allclose(
+        np.exp(logs[representable]), before[representable], rtol=1e-5
+    )
+    assert (logs < 0).all()  # not clamped at zero
+    # The same object, so the same max-value samples, and score() is restored.
+    assert acq._botorch_acqf is botorch_object
+    assert acq.score_scale == "value"
+    assert "_compute_information_gain" not in vars(botorch_object)
+    np.testing.assert_array_equal(acq.score(candidates), before)
+
+
+def test_log_score_is_finite_where_the_score_underflows(
+    sf_observations: list[Observation], candidates: list[Candidate]
+) -> None:
+    surrogate = _sf_surrogate(sf_observations)
+    acq = QLowerBoundMaxValueEntropy(
+        candidate_set_spec=TrainDataCandidateSetSpec(), log_space=True
+    )
+    _score(acq, surrogate, sf_observations, candidates)
+    acq._botorch_acqf.posterior_max_values = torch.full_like(
+        acq._botorch_acqf.posterior_max_values, 1e4
+    )
+
+    assert acq.score(candidates) == [0.0] * len(candidates)
+    assert np.isfinite(acq.log_score(candidates)).all()
+
+
 def test_mf_wrapper_log_output_includes_log_cost(
     mf_observations: list[Observation], candidates: list[Candidate]
 ) -> None:

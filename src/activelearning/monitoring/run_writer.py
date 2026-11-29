@@ -15,10 +15,6 @@ from matplotlib.figure import Figure
 from pydantic import BaseModel, Field
 
 from activelearning.monitoring.keys import validate_log_key
-from activelearning.sampler.reward_transform import (
-    RewardTransform,
-    apply_reward_transform,
-)
 from activelearning.selector.selector import SelectionScores
 from activelearning.utils.types import Candidate, Observation
 
@@ -77,8 +73,19 @@ class RoundRecord:
     profiling: Mapping[str, float]
     diagnostics: Mapping[str, int | float]
     selection_scores: SelectionScores | None = None
-    #: The surrogate's posterior mean and standard deviation for every molecule
-    #: in ``sampled_candidates``, in that order, on the scale of ``y``. Written
+    #: The pool as the sampler proposed it, before any pool filter, and one flag
+    #: per molecule saying whether it passed. ``sampled_candidates`` is the
+    #: subset that passed, in the same order, and is what ``selection_scores``
+    #: indexes. When set, ``scored_samples.csv`` has one row per proposed
+    #: molecule; otherwise one per sampled candidate.
+    proposed_candidates: Sequence[Candidate] | None = None
+    passed_pool_filter: Sequence[bool] | None = None
+    #: The natural log of the acquisition for every row of that CSV, in order,
+    #: and the name of its column.
+    log_scores: Sequence[float] | None = None
+    log_score_column: str = "log_acquisition"
+    #: The surrogate's posterior mean and standard deviation for every row of
+    #: that CSV, in order, on the scale of ``y``. Written
     #: as the ``gp_mean`` and ``gp_std`` columns of ``scored_samples.csv``, which
     #: otherwise records what the acquisition and the oracle said about a
     #: molecule but not what the surrogate predicted for it.
@@ -169,16 +176,10 @@ class JSONLinesRunWriter(RunWriter):
     The output directory contains ``run_manifest.json``, ``round_history.jsonl``,
     ``run_summary.json``, and ``experiment_log.csv``. Diagnostic figures are
     written below ``artifacts/`` using their monitoring namespaces. When
-    ``write_sample_scores`` is set, each round's sampled pool is written with
-    its acquisition scores to
+    ``write_sample_scores`` is set, each round's proposed pool is written with
+    its log acquisition scores to
     ``artifacts/acquisition/general/round_NNNN/scored_samples.csv``, next to that
     round's score-distribution figure.
-
-    Given the sampler's reward shape, that CSV also carries
-    ``reward_input_score``: the acquisition on the scale the policy was
-    actually trained against, which is what
-    ``sampler/s3gfn/reward/trajectory`` charts. See
-    :meth:`_reward_input_scores`.
     """
 
     def __init__(
@@ -188,14 +189,10 @@ class JSONLinesRunWriter(RunWriter):
         write_config: bool = True,
         metadata: dict[str, Any] | None = None,
         write_sample_scores: bool = True,
-        reward_transform: RewardTransform | None = None,
-        log_score_floor: float | None = None,
     ) -> None:
         self.output_dir = output_dir
         self.write_samples = write_samples
         self.write_sample_scores = write_sample_scores
-        self.reward_transform = reward_transform
-        self.log_score_floor = log_score_floor
         self.write_config = write_config
         self.metadata = metadata or {}
         self._manifest: dict[str, Any] | None = None
@@ -409,58 +406,11 @@ class JSONLinesRunWriter(RunWriter):
             return None
         return self.output_dir / self._last_selected_samples_path
 
-    def _reward_input_scores(
-        self, acquisition_scores: Sequence[float]
-    ) -> list[float] | None:
-        """Return the acquisition on the scale the policy was trained against.
-
-        ``acquisition_score`` is the raw value GIBBON returned, and under the
-        ``power`` transform the policy never sees it: it sees
-        ``max(log(acq), log_score_floor)``, which is bounded above by 0 and
-        below by the floor, and which ``sampler/s3gfn/reward/trajectory``
-        charts. On the value scale that quantity is unreadable -- the floor at
-        -150 nats is a score of 7.2e-66, and a pool row at 1.4e-69 is already
-        below it -- so a reader comparing the saved column against the chart
-        would be comparing two different things.
-
-        Computed with the sampler's own
-        :func:`~activelearning.sampler.reward_transform.apply_reward_transform`
-        rather than reimplemented here, so the column cannot drift from the
-        reward the run actually trained on.
-
-        Returns
-        -------
-        list[float] | None
-            One value per acquisition score, or ``None`` when the scale is not
-            well defined for a pool: with no configured transform, or under
-            ``power`` with no fixed floor, where the floor sits a fixed spread
-            below each BATCH's own maximum and a 100k pool is not one of the
-            sampler's batches.
-        """
-        if self.reward_transform is None:
-            return None
-        if self.reward_transform == "power" and self.log_score_floor is None:
-            return None
-        try:
-            return apply_reward_transform(
-                self.reward_transform,
-                list(acquisition_scores),
-                self.log_score_floor,
-            )
-        except ValueError:
-            # A negative score under `power` has no logarithm. The pool and
-            # every other column are still worth writing, so this is a missing
-            # column rather than a failed round.
-            _logger.warning(
-                "Not writing reward_input_score: the %r transform rejected the "
-                "round's acquisition scores.",
-                self.reward_transform,
-                exc_info=True,
-            )
-            return None
-
     def _write_scored_samples(self, record: RoundRecord) -> str | None:
-        """Write the sampled pool with its selector scores as one CSV per round.
+        """Write the proposed pool with its log scores as one CSV per round.
+
+        Molecules the pool filter removed are rows too, marked ``False`` in
+        ``passes_sa_filter``; they were never eligible for selection.
 
         Parameters
         ----------
@@ -477,25 +427,46 @@ class JSONLinesRunWriter(RunWriter):
         scores = record.selection_scores
         if scores is None:
             return None
-        candidates = record.sampled_candidates
-        if len(scores.acquisition_scores) != len(candidates) or len(
+        eligible = record.sampled_candidates
+        if len(scores.acquisition_scores) != len(eligible) or len(
             scores.ranking_scores
-        ) != len(candidates):
+        ) != len(eligible):
             _logger.warning(
                 "Not writing scored samples for round %d: %d acquisition scores "
                 "and %d ranking scores for %d sampled candidates.",
                 record.round_index,
                 len(scores.acquisition_scores),
                 len(scores.ranking_scores),
+                len(eligible),
+            )
+            return None
+
+        candidates = record.proposed_candidates
+        if candidates is None:
+            candidates = eligible
+        passed = record.passed_pool_filter
+        # Row of each eligible candidate: the selector's indices count only
+        # those, while the file has every proposed molecule.
+        if passed is None:
+            eligible_rows = list(range(len(candidates)))
+        else:
+            eligible_rows = [row for row, ok in enumerate(passed) if ok]
+        if len(eligible_rows) != len(eligible) or (
+            passed is not None and len(passed) != len(candidates)
+        ):
+            _logger.warning(
+                "Not writing scored samples for round %d: the pool filter flags "
+                "do not match %d proposed and %d sampled candidates.",
+                record.round_index,
                 len(candidates),
+                len(eligible),
             )
             return None
 
         # Both selectors return candidates in selected_indices order, and the
         # loop validates that oracle results match the selected candidates.
-        selection_ranks = {
-            index: rank for rank, index in enumerate(scores.selected_indices)
-        }
+        selected_rows = [eligible_rows[index] for index in scores.selected_indices]
+        selected_row_set = set(selected_rows)
         observed_targets: dict[int, Any] = {}
         # Oracles that observe a transformed target keep the underlying
         # measurement in metadata. Dock3Oracle's y is an estimated probability
@@ -507,13 +478,13 @@ class JSONLinesRunWriter(RunWriter):
             observed_targets = {
                 index: observation.y
                 for index, observation in zip(
-                    scores.selected_indices, record.queried_observations
+                    selected_rows, record.queried_observations
                 )
             }
             observed_metadata = {
                 index: observation.metadata or {}
                 for index, observation in zip(
-                    scores.selected_indices, record.queried_observations
+                    selected_rows, record.queried_observations
                 )
             }
         # Only columns some observation actually carries, so an oracle without
@@ -542,6 +513,9 @@ class JSONLinesRunWriter(RunWriter):
             "sampled_total_stds",
             record.round_index,
         )
+        log_scores = _aligned_predictions(
+            record.log_scores, len(candidates), "log_scores", record.round_index
+        )
         prediction_columns = [
             name
             for name, values in (
@@ -562,16 +536,13 @@ class JSONLinesRunWriter(RunWriter):
         selected_path = self.output_dir / selected_relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
         selected_path.parent.mkdir(parents=True, exist_ok=True)
-        reward_input_scores = self._reward_input_scores(scores.acquisition_scores)
         header = [
             "sample_index",
             "x",
             "fidelity",
-            "acquisition_score",
-            *(["reward_input_score"] if reward_input_scores is not None else []),
-            "ranking_score",
+            *([record.log_score_column] if log_scores is not None else []),
+            *(["passes_sa_filter"] if passed is not None else []),
             "selected",
-            "selection_rank",
             "y",
             *prediction_columns,
             *metadata_columns,
@@ -589,22 +560,15 @@ class JSONLinesRunWriter(RunWriter):
             writer.writerow(header)
             selected_writer.writerow(header)
             for index, candidate in enumerate(candidates):
-                rank = selection_ranks.get(index)
                 target = observed_targets.get(index)
                 metadata = observed_metadata.get(index, {})
                 row = [
                     index,
                     _csv_value(candidate.x),
                     "" if candidate.fidelity is None else candidate.fidelity,
-                    scores.acquisition_scores[index],
-                    *(
-                        []
-                        if reward_input_scores is None
-                        else [reward_input_scores[index]]
-                    ),
-                    scores.ranking_scores[index],
-                    rank is not None,
-                    "" if rank is None else rank,
+                    *([] if log_scores is None else [log_scores[index]]),
+                    *([] if passed is None else [bool(passed[index])]),
+                    index in selected_row_set,
                     "" if target is None else _csv_value(target),
                     *(
                         values[index]
@@ -628,7 +592,7 @@ class JSONLinesRunWriter(RunWriter):
                     ),
                 ]
                 writer.writerow(row)
-                if rank is not None:
+                if index in selected_row_set:
                     selected_writer.writerow(row)
         self._last_selected_samples_path = selected_relative_path.as_posix()
         return relative_path.as_posix()
@@ -693,12 +657,7 @@ class JSONLinesRunWriterConfig(BaseModel):
     write_sample_scores: bool = True
     metadata: dict[str, Any] = Field(default_factory=dict)
 
-    def build(
-        self,
-        metadata: dict[str, Any] | None = None,
-        reward_transform: RewardTransform | None = None,
-        log_score_floor: float | None = None,
-    ) -> RunWriter:
+    def build(self, metadata: dict[str, Any] | None = None) -> RunWriter:
         """Build the configured run writer.
 
         Parameters
@@ -706,12 +665,6 @@ class JSONLinesRunWriterConfig(BaseModel):
         metadata : dict[str, Any] | None, optional
             Additional metadata merged into the configured static metadata
             before the writer is constructed.
-        reward_transform, log_score_floor : optional
-            The sampler's reward shape, which adds ``reward_input_score`` to
-            each round's scored-samples CSV. Passed by the caller from the
-            sampler config rather than configured here: the reward belongs to
-            the sampler, and a second place to set it would let the saved
-            column describe a reward the run did not train on.
 
         Returns
         -------
@@ -724,8 +677,6 @@ class JSONLinesRunWriterConfig(BaseModel):
             write_config=self.write_config,
             metadata=_deep_merge(self.metadata, metadata or {}),
             write_sample_scores=self.write_sample_scores,
-            reward_transform=reward_transform,
-            log_score_floor=log_score_floor,
         )
 
 

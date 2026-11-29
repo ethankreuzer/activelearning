@@ -14,6 +14,7 @@ same base.
 import logging
 import warnings
 from abc import abstractmethod
+from types import MethodType
 from typing import Any, ClassVar, Iterable, Literal, Optional
 
 import torch
@@ -32,10 +33,11 @@ from activelearning.acquisition.botorch.candidate_set import (
 from activelearning.acquisition.botorch.log_space_gibbon import (
     LogOutputQLowerBoundMaxValueEntropy,
     LogSpaceQLowerBoundMaxValueEntropy,
+    _log_output_compute_information_gain,
 )
 from activelearning.runtime import RuntimeContext
 from activelearning.surrogate.surrogate import Surrogate
-from activelearning.utils.types import Observation
+from activelearning.utils.types import Candidate, Observation
 
 
 _logger = logging.getLogger(__name__)
@@ -351,6 +353,8 @@ class QLowerBoundMaxValueEntropy(_MaxValueEntropyBase):
         Forwarded to :class:`QBatchBoTorchAcquisition`.
     """
 
+    log_score_column: ClassVar[str] = "log_gibbon"
+
     def __init__(
         self,
         *,
@@ -372,6 +376,38 @@ class QLowerBoundMaxValueEntropy(_MaxValueEntropyBase):
     def score_scale(self) -> Literal["value", "log"]:
         """Return ``"log"`` when ``log_output`` is enabled."""
         return "log" if self._log_output else "value"
+
+    def log_score(self, candidates: Iterable[Candidate]) -> list[float]:
+        """Return log GIBBON, computed without exponentiating first.
+
+        The current BoTorch object is reused, so the max-value samples are the
+        ones :meth:`score` uses; building a second object would draw new ones.
+        Only its information-gain method is swapped for the duration of the
+        call. The result stays finite where the value-scale score underflows.
+
+        Parameters
+        ----------
+        candidates : Iterable[Candidate]
+            Candidates to score one by one.
+
+        Returns
+        -------
+        result : list[float]
+            Log information gain of each candidate, in input order.
+        """
+        acqf = self._botorch_acqf
+        if acqf is None or self._log_output:
+            return super().log_score(candidates)
+        acqf._compute_information_gain = MethodType(
+            _log_output_compute_information_gain, acqf
+        )
+        # Puts score() on the log scale, so negative values are not clamped.
+        self._log_output = True
+        try:
+            return self.score(candidates)
+        finally:
+            self._log_output = False
+            del acqf._compute_information_gain
 
     def _construct_botorch_acquisition(self, candidate_set: torch.Tensor) -> Any:
         """Construct the BoTorch GIBBON object for a support tensor."""

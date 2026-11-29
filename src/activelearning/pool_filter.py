@@ -27,10 +27,14 @@ class PoolFilterResult:
         Candidates that passed, in their original order.
     removed : int
         How many candidates were removed.
+    passed : tuple[bool, ...]
+        One flag per input candidate, in input order: ``True`` where it was
+        kept.
     """
 
     kept: list[Candidate]
     removed: int
+    passed: tuple[bool, ...]
 
 
 class SAPoolFilter:
@@ -82,12 +86,14 @@ class SAPoolFilter:
         # No cache: a pool is already de-duplicated, so an entry is never hit
         # twice and caching 100k scores would only hold memory.
         scorer = SAScoreSynthesizability(threshold=self.sa_threshold, cache_size=0)
-        kept = [
-            candidate
+        passed = tuple(
+            isinstance(candidate.x, str) and bool(scorer(candidate.x))
             for candidate in candidates
-            if isinstance(candidate.x, str) and scorer(candidate.x)
-        ]
-        return PoolFilterResult(kept=kept, removed=len(candidates) - len(kept))
+        )
+        kept = [candidate for candidate, ok in zip(candidates, passed) if ok]
+        return PoolFilterResult(
+            kept=kept, removed=len(candidates) - len(kept), passed=passed
+        )
 
 
 class PoolFilterConfig(BaseModel):

@@ -442,6 +442,9 @@ def test_run_writer_rejects_unqualified_diagnostic_keys(tmp_path) -> None:
         run_writer.record_round(replace(record, diagnostics={"loss": 0.5}))
 
 
+_LOG_SCORES = [-1.5, -300.0, -0.25, -2.0]
+
+
 def _scored_round_record(selection_scores: SelectionScores | None) -> RoundRecord:
     """Build a round whose pool of four SMILES selected indices 2 then 0."""
     record = _round_record(
@@ -464,7 +467,12 @@ def _scored_round_record(selection_scores: SelectionScores | None) -> RoundRecor
         cumulative_cost=2.0,
         remaining_budget=0.0,
     )
-    return replace(record, selection_scores=selection_scores)
+    return replace(
+        record,
+        selection_scores=selection_scores,
+        log_scores=_LOG_SCORES,
+        log_score_column="log_gibbon",
+    )
 
 
 _SCORES = SelectionScores(
@@ -485,9 +493,10 @@ def test_run_writer_writes_scored_samples_beside_score_figure(tmp_path) -> None:
     with (tmp_path / _SCORED_SAMPLES_PATH).open(newline="") as handle:
         rows = list(csv.DictReader(handle))
     assert [row["x"] for row in rows] == ["CCO", "CCN", "c1ccccc1", "CC(=O)O"]
-    assert [float(row["acquisition_score"]) for row in rows] == [0.2, 0.0, 0.9, 0.1]
+    assert [float(row["log_gibbon"]) for row in rows] == _LOG_SCORES
+    assert not {"acquisition_score", "ranking_score"} & set(rows[0])
+    assert "passes_sa_filter" not in rows[0]
     assert [row["selected"] for row in rows] == ["True", "False", "True", "False"]
-    assert [row["selection_rank"] for row in rows] == ["1", "", "0", ""]
     assert rows[2]["y"] == "0.5"
     assert math.isnan(float(rows[0]["y"]))
     assert rows[1]["y"] == rows[3]["y"] == ""
@@ -689,131 +698,80 @@ def test_run_writer_skips_scored_samples_with_mismatched_scores(tmp_path) -> Non
     assert not (tmp_path / _SCORED_SAMPLES_PATH).exists()
 
 
-def test_scored_samples_carry_the_reward_scale_the_policy_trained_on(
-    tmp_path,
-) -> None:
-    """The floored log beside the raw value, matching reward/trajectory.
+def test_scored_samples_include_the_molecules_the_filter_removed(tmp_path) -> None:
+    """Every proposed molecule is a row; the selector's indices still line up.
 
-    acquisition_score is unreadable on the scale the policy sees: the floor at
-    -150 nats is a score of 7.2e-66, so a pool row at 1.4e-69 is already below
-    it. The new column is the quantity the reward is built from, bounded by the
-    floor and 0, which is what the trajectory chart plots.
+    The selector indexes only the molecules that passed, so with rejects in
+    front of and between them each result has to move to its own row.
     """
-    run_writer = JSONLinesRunWriter(
-        output_dir=tmp_path, reward_transform="power", log_score_floor=-150.0
-    )
+    run_writer = JSONLinesRunWriter(output_dir=tmp_path)
     run_writer.start_run({})
-    scores = SelectionScores(
-        # A readable score, a zero that underflowed, and one whose log is
-        # already past the floor.
-        acquisition_scores=(0.2, 0.0, 0.9, 1.4e-69),
-        ranking_scores=(0.2, 0.0, 0.9, 1.4e-69),
-        selected_indices=(2, 0),
+    record = _scored_round_record(_SCORES)
+    kept = list(record.sampled_candidates)
+    rejects = [Candidate("BAD1", fidelity=1), Candidate("BAD2", fidelity=1)]
+    record = replace(
+        record,
+        proposed_candidates=[rejects[0], kept[0], kept[1], rejects[1], *kept[2:]],
+        passed_pool_filter=[False, True, True, False, True, True],
+        log_scores=[-10.0, -11.0, -12.0, -13.0, -14.0, -15.0],
+        sampled_means=[0.0, 0.1, 0.2, 0.3, 0.4, 0.5],
+        sampled_stds=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06],
     )
 
-    run_writer.record_round(_scored_round_record(scores))
+    run_writer.record_round(record)
 
     with (tmp_path / _SCORED_SAMPLES_PATH).open(newline="") as handle:
         rows = list(csv.DictReader(handle))
-    reward_inputs = [float(row["reward_input_score"]) for row in rows]
-    assert reward_inputs[0] == pytest.approx(math.log(0.2))
-    assert reward_inputs[2] == pytest.approx(math.log(0.9))
-    # The underflowed zero and the row below the floor are both AT the floor,
-    # and so are reward-identical: the column has to show that rather than
-    # imply a distinction the policy never saw.
-    assert reward_inputs[1] == pytest.approx(-150.0)
-    assert reward_inputs[3] == pytest.approx(-150.0)
-    # The raw value is kept, so ranking_score still matches what the selector
-    # ranked on and earlier runs stay comparable.
-    assert [float(row["acquisition_score"]) for row in rows] == [
-        0.2,
-        0.0,
-        0.9,
-        1.4e-69,
-    ]
-    # The scale the chart draws: bounded by the floor below and 0 above.
-    assert all(-150.0 <= value <= 0.0 for value in reward_inputs)
+    assert [row["x"] for row in rows] == [
+        "BAD1", "CCO", "CCN", "BAD2", "c1ccccc1", "CC(=O)O",
+    ]  # fmt: skip
+    assert [row["sample_index"] for row in rows] == [str(i) for i in range(6)]
+    assert [row["passes_sa_filter"] for row in rows] == [
+        "False", "True", "True", "False", "True", "True",
+    ]  # fmt: skip
+    assert [float(row["log_gibbon"]) for row in rows] == [
+        -10.0, -11.0, -12.0, -13.0, -14.0, -15.0,
+    ]  # fmt: skip
+    assert [float(row["gp_std"]) for row in rows] == [
+        0.01, 0.02, 0.03, 0.04, 0.05, 0.06,
+    ]  # fmt: skip
+    assert rows[4]["y"] == "0.5"
+    assert math.isnan(float(rows[1]["y"]))
+    assert rows[0]["y"] == rows[3]["y"] == ""
+
+    with (tmp_path / _SELECTED_SAMPLES_PATH).open(newline="") as handle:
+        selected = list(csv.DictReader(handle))
+    assert [row["sample_index"] for row in selected] == ["1", "4"]
 
 
-def test_scored_samples_omit_the_reward_scale_without_a_reward_shape(
-    tmp_path,
-) -> None:
-    """No configured transform, no column -- rather than a guessed scale."""
+def test_scored_samples_omit_the_log_score_when_it_was_not_computed(tmp_path) -> None:
+    """A failed log-score pass costs that column, not the file."""
     run_writer = JSONLinesRunWriter(output_dir=tmp_path)
     run_writer.start_run({})
 
-    run_writer.record_round(_scored_round_record(_SCORES))
+    run_writer.record_round(replace(_scored_round_record(_SCORES), log_scores=None))
 
     with (tmp_path / _SCORED_SAMPLES_PATH).open(newline="") as handle:
         rows = list(csv.DictReader(handle))
-    assert "reward_input_score" not in rows[0]
+    assert len(rows) == 4
+    assert "log_gibbon" not in rows[0]
 
 
-def test_scored_samples_omit_the_reward_scale_for_a_per_batch_floor(
-    tmp_path,
-) -> None:
-    """Under `power` with no fixed floor the scale is not defined for a pool.
-
-    The floor then sits a fixed spread below each BATCH's own maximum, and a
-    100k pool is not one of the sampler's batches, so computing it here would
-    invent a number the policy never used.
-    """
-    run_writer = JSONLinesRunWriter(
-        output_dir=tmp_path, reward_transform="power", log_score_floor=None
-    )
+def test_scored_samples_are_skipped_when_filter_flags_do_not_match(tmp_path) -> None:
+    """Misaligned flags would pair results with the wrong molecules."""
+    run_writer = JSONLinesRunWriter(output_dir=tmp_path)
     run_writer.start_run({})
+    record = _scored_round_record(_SCORES)
 
-    run_writer.record_round(_scored_round_record(_SCORES))
-
-    with (tmp_path / _SCORED_SAMPLES_PATH).open(newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    assert "reward_input_score" not in rows[0]
-
-
-def test_scored_samples_keep_the_pool_when_the_reward_scale_cannot_be_built(
-    tmp_path,
-) -> None:
-    """A negative score has no logarithm, so the column goes, not the round."""
-    run_writer = JSONLinesRunWriter(
-        output_dir=tmp_path, reward_transform="power", log_score_floor=-150.0
-    )
-    run_writer.start_run({})
-    scores = SelectionScores(
-        acquisition_scores=(0.2, -1.0, 0.9, 0.1),
-        ranking_scores=(0.2, -1.0, 0.9, 0.1),
-        selected_indices=(2, 0),
+    run_writer.record_round(
+        replace(
+            record,
+            proposed_candidates=list(record.sampled_candidates),
+            passed_pool_filter=[True, False, True, True],
+        )
     )
 
-    run_writer.record_round(_scored_round_record(scores))
-
-    with (tmp_path / _SCORED_SAMPLES_PATH).open(newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    assert "reward_input_score" not in rows[0]
-    assert [float(row["acquisition_score"]) for row in rows] == [0.2, -1.0, 0.9, 0.1]
-
-
-def test_selected_samples_carry_the_reward_scale_too(tmp_path) -> None:
-    """The small file worth uploading has the same columns as the pool.
-
-    Both files are written in POOL order -- one pass over the pool mirrors the
-    selected rows into the second file -- so indices 0 and 2 appear in that
-    order even though index 2 was selected first. ``selection_rank`` is what
-    carries the selection order.
-    """
-    run_writer = JSONLinesRunWriter(
-        output_dir=tmp_path, reward_transform="power", log_score_floor=-150.0
-    )
-    run_writer.start_run({})
-
-    run_writer.record_round(_scored_round_record(_SCORES))
-
-    with (tmp_path / _SELECTED_SAMPLES_PATH).open(newline="") as handle:
-        rows = list(csv.DictReader(handle))
-    assert [row["sample_index"] for row in rows] == ["0", "2"]
-    assert [row["selection_rank"] for row in rows] == ["1", "0"]
-    assert [float(row["reward_input_score"]) for row in rows] == pytest.approx(
-        [math.log(0.2), math.log(0.9)]
-    )
+    assert not (tmp_path / _SCORED_SAMPLES_PATH).exists()
 
 
 def test_scored_samples_carry_the_total_std_calibration_divides_by(

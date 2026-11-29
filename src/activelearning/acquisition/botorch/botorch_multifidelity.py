@@ -218,6 +218,8 @@ class QMultiFidelityLowerBoundMaxValueEntropy(_QMultiFidelityEntropyBase):
 
     _botorch_acqf_class = _qMFLBMES
 
+    log_score_column: ClassVar[str] = "log_gibbon"
+
     def __init__(
         self, *, log_space: bool = False, log_output: bool = False, **kwargs: Any
     ) -> None:

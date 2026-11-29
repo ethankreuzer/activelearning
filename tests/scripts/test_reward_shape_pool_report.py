@@ -10,6 +10,7 @@ written whatever the inputs hold.
 from __future__ import annotations
 
 import csv
+import math
 from pathlib import Path
 
 import numpy as np
@@ -194,3 +195,19 @@ def test_main_fails_clearly_when_the_round_never_completed(tmp_path: Path) -> No
 
     with pytest.raises(SystemExit, match="not found"):
         main([str(tmp_path / "arm"), str(_scored_dir(tmp_path))])
+
+
+def test_read_scored_samples_accepts_the_log_gibbon_layout(tmp_path: Path) -> None:
+    """Rejected molecules were never eligible, so the report leaves them out."""
+    path = tmp_path / "scored_samples.csv"
+    path.write_text(
+        "x,log_gibbon,passes_sa_filter,selected\n"
+        "CCO,-1.0,True,True\n"
+        "BAD,-2.0,False,False\n",
+        encoding="utf-8",
+    )
+
+    (row,) = read_scored_samples(path)
+
+    assert row["x"] == "CCO"
+    assert float(row["acquisition_score"]) == pytest.approx(math.exp(-1.0))

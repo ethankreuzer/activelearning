@@ -1,5 +1,7 @@
 """The SA pool filter: removes failing molecules before any selector runs."""
 
+import csv
+
 import pytest
 
 pytest.importorskip("rdkit")
@@ -10,6 +12,7 @@ from activelearning.budget.budget import Budget
 from activelearning.config import ActiveLearningConfig
 from activelearning.dataset.list_dataset import ListDataset
 from activelearning.monitoring.diagnostics_config import DiagnosticsConfig
+from activelearning.monitoring.run_writer import JSONLinesRunWriter
 from activelearning.oracle.multi_fidelity_oracle import MultiFidelityOracle
 from activelearning.pool_filter import PoolFilterConfig, SAPoolFilter
 from activelearning.sampler.pool_score_sampler import PoolScoreSampler
@@ -40,6 +43,7 @@ def test_filter_removes_failing_and_keeps_order():
     result = SAPoolFilter(THRESHOLD)(pool)
     assert [c.x for c in result.kept] == EASY[:3]
     assert result.removed == 2
+    assert result.passed == (False, True, False, True, True)
 
 
 def test_filter_removes_unscorable_candidates():
@@ -67,8 +71,8 @@ def test_config_builds_filter_and_defaults_to_off():
     assert ActiveLearningConfig.model_fields["pool_filter"].default is None
 
 
-def _run(pool_smiles, *, selector, pool_filter):
-    run_writer = RecordingRunWriter()
+def _run(pool_smiles, *, selector, pool_filter, run_writer=None):
+    run_writer = run_writer or RecordingRunWriter()
     oracle = MultiFidelityOracle(
         fidelity_configs={
             0: {
@@ -92,7 +96,7 @@ def _run(pool_smiles, *, selector, pool_filter):
         diagnostics_config=DiagnosticsConfig(enabled=False),
         pool_filter=pool_filter,
     )
-    return run_writer.rounds[0]
+    return getattr(run_writer, "rounds", [None])[0]
 
 
 def test_selector_never_sees_a_failing_molecule_and_removed_count_is_logged():
@@ -139,3 +143,28 @@ def test_works_with_a_non_greedy_selector():
     rnd = _run(HARD + EASY, selector=random_selector, pool_filter=SAPoolFilter(THRESHOLD))
     assert set(seen) == set(EASY)
     assert all(c.x in EASY for c in rnd["selected_candidates"])
+
+
+def test_scored_csv_covers_the_pool_before_the_filter(tmp_path):
+    pool = [HARD[0], *EASY, HARD[1]]
+    _run(
+        pool,
+        selector=TopKAcquisitionSelector(num_samples=3),
+        pool_filter=SAPoolFilter(THRESHOLD),
+        run_writer=JSONLinesRunWriter(output_dir=tmp_path),
+    )
+    path = tmp_path / "artifacts/acquisition/general/round_0001/scored_samples.csv"
+    with path.open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+
+    assert [row["x"] for row in rows] == pool
+    assert [row["passes_sa_filter"] for row in rows] == [
+        str(smiles in EASY) for smiles in pool
+    ]
+    assert all(row["log_acquisition"] != "" for row in rows)
+    assert sum(row["selected"] == "True" for row in rows) == 3
+    for row in rows:
+        if row["x"] in HARD:
+            assert row["selected"] == "False" and row["y"] == ""
+        if row["selected"] == "True":
+            assert float(row["y"]) == len(row["x"])

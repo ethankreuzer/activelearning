@@ -1424,8 +1424,8 @@ def write_training_samples_log(
     ``reward_input_score``
         The post-transform score the loss multiplied by beta -- under ``power``
         that is ``max(log(acq), log_score_floor)``, the same scale as
-        ``reward_input_score`` in ``scored_samples.csv`` and as
-        ``sampler/s3gfn/reward/trajectory``.
+        ``sampler/s3gfn/reward/trajectory``. ``scored_samples.csv`` holds the
+        unfloored ``log(acq)`` as ``log_gibbon``.
     ``acquisition_score``
         The raw acquisition value, or empty where the step reported none.
 
