@@ -14,11 +14,13 @@ from __future__ import annotations
 import csv
 import logging
 import math
+import os
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Iterable, Literal, Optional
 
+import numpy as np
 import torch
 from matplotlib.figure import Figure
 
@@ -38,9 +40,16 @@ SUBSET_FILE_TEMPLATE = "training_subset_fit_{index:04d}.csv"
 #: Name of the per-fit GP state file, formatted with the fit index. Written
 #: beside the subset CSV of the SAME index, because an exact GP's state dict
 #: carries hyperparameters and transforms but not the data it conditions on:
-#: the pair is what reconstructs a round's surrogate, and neither half is
-#: usable alone. See :func:`load_fit`.
+#: with the features below, these reconstruct a round's surrogate. See
+#: :func:`load_fit`.
 STATE_FILE_TEMPLATE = "gp_state_fit_{index:04d}.pt"
+
+#: Name of the per-fit training-feature matrix, formatted with the fit index:
+#: the model inputs the fit was built on, row for row with the subset CSV of the
+#: same index. Saved rather than re-encoded because molecules outside the
+#: feature store are encoded live and not kept, and encoding them again need not
+#: return the same numbers (job 24138828 compared two clusters).
+FEATURES_FILE_TEMPLATE = "training_features_fit_{index:04d}.npy"
 
 
 def read_training_subset(path: Path) -> list[Observation]:
@@ -91,18 +100,27 @@ def read_training_subset(path: Path) -> list[Observation]:
 
 
 def load_fit(
-    directory: Path, index: int, surrogate: FixedFeatureGPSurrogate
+    directory: Path,
+    index: int,
+    surrogate: FixedFeatureGPSurrogate,
+    *,
+    allow_reencoding: bool = False,
 ) -> FixedFeatureGPSurrogate:
     """Restore the exact GP of one fit into ``surrogate``.
 
-    Reads the pair this module writes -- the training-set CSV and the state
-    dict of the same index -- and rebuilds the fitted model on them instead of
-    refitting. ``surrogate`` must be built with the SAME configuration the run
-    used (encoder, kernel, ard, outputscale, prior_mean, the transforms), or
-    loading the state raises: the state dict is keyed to the model structure,
-    not to a description of it. The run's ``effective.surrogate`` config and
-    the encoder checkpoint recorded in ``provenance.input_files`` are what
-    makes that reconstructable after the fact.
+    Reads what this module writes -- the training-set CSV, the state dict and
+    the training features of the same index -- and rebuilds the fitted model on
+    them instead of refitting or encoding. ``surrogate`` must be built with the
+    SAME configuration the run used (encoder, kernel, ard, outputscale,
+    prior_mean, the transforms), or loading the state raises: the state dict is
+    keyed to the model structure, not to a description of it. The run's
+    ``effective.surrogate`` config and the encoder checkpoint recorded in
+    ``provenance.input_files`` are what makes that reconstructable after the
+    fact. Bind the run's runtime too: an unbound surrogate computes on the CPU
+    in float64, which is not what a float32 round predicted.
+
+    Only the training features are saved. Molecules predicted afterwards are
+    encoded by ``surrogate``'s encoder as usual.
 
     Conditioning on the training set is the fit's cost, not a lookup: this
     needs the same class of GPU the round ran on.
@@ -112,9 +130,14 @@ def load_fit(
     directory : Path
         The run's ``training_subsets`` directory.
     index : int
-        Zero-based fit index. Fit ``k`` is round ``k`` of the loop.
+        Zero-based fit index. Fit ``k`` is the surrogate of the run's
+        ``round_{k+1}`` artifacts.
     surrogate : FixedFeatureGPSurrogate
         An unfitted surrogate of the run's configuration, restored in place.
+    allow_reencoding : bool, default=False
+        Encode the training molecules again when the fit has no saved features,
+        as in runs from before they were saved. The restored GP then matches
+        the fit only if the encoder returns the same features.
 
     Returns
     -------
@@ -124,17 +147,34 @@ def load_fit(
     Raises
     ------
     FileNotFoundError
-        If either half of the pair is missing.
+        If the training CSV or the state is missing, or the features are and
+        ``allow_reencoding`` is false.
     """
     directory = Path(directory)
     subset_path = directory / SUBSET_FILE_TEMPLATE.format(index=index)
     state_path = directory / STATE_FILE_TEMPLATE.format(index=index)
+    features_path = directory / FEATURES_FILE_TEMPLATE.format(index=index)
     for path in (subset_path, state_path):
         if not path.is_file():
             raise FileNotFoundError(f"No fit {index} in {directory}: {path} is absent.")
+    train_features = None
+    if features_path.is_file():
+        train_features = torch.from_numpy(np.load(features_path))
+    elif allow_reencoding:
+        _logger.warning(
+            "Fit %d has no saved training features; encoding them again, which "
+            "need not reproduce the fit.",
+            index,
+        )
+    else:
+        raise FileNotFoundError(
+            f"No saved features for fit {index}: {features_path} is absent. Pass "
+            "allow_reencoding=True to encode the training molecules again."
+        )
     surrogate.restore(
         read_training_subset(subset_path),
         torch.load(state_path, map_location="cpu", weights_only=True),
+        train_features=train_features,
     )
     return surrogate
 
@@ -385,12 +425,12 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
             Chooses the rows of the archive each fit trains on.
         subset_dir : Path, optional
             Directory that receives, per fit, one
-            ``training_subset_fit_<k>.csv`` listing the chosen rows and one
-            ``gp_state_fit_<k>.pt`` holding the fitted GP state. ``None``
-            writes neither. The two are written together deliberately: an
-            exact GP's state dict does not carry the data it conditions on, so
-            a checkpoint without its training set cannot be restored, and
-            pairing them by index keeps that invariant impossible to break.
+            ``training_subset_fit_<k>.csv`` listing the chosen rows, one
+            ``gp_state_fit_<k>.pt`` holding the fitted GP state and one
+            ``training_features_fit_<k>.npy`` holding the rows' features.
+            ``None`` writes none of them. They are written together
+            deliberately: an exact GP's state dict does not carry the data it
+            conditions on, so one setting governs all three, paired by index.
             :func:`load_fit` reads a round back.
         ard, kernel, outputscale, prior_mean, noise_std_floor, scale_inputs,
         standardize_outputs, fit_kwargs, max_cholesky_size,
@@ -472,6 +512,9 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
                 reserved_before_release, reserved_before_fit
             ),
         }
+        # After the timings, so gp_fit_s does not take in tens of MB of disk.
+        if self._subset_dir is not None:
+            self._write_features(fit_index)
 
     def drain_round_diagnostics(
         self,
@@ -525,11 +568,12 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
     def _write_state(self, fit_index: int) -> None:
         """Record this fit's GP state beside the training set it was fitted on.
 
-        The two halves of a recoverable round. The state dict holds the fitted
+        Part of a recoverable round. The state dict holds the fitted
         hyperparameters and the input and outcome transforms -- kilobytes,
-        against the hundreds of megabytes a round already writes -- and the
-        CSV of the same index holds the data an exact GP conditions on, which
-        the state dict does not carry. :func:`load_fit` reads the pair.
+        against the hundreds of megabytes a round already writes. The data an
+        exact GP conditions on, which the state dict does not carry, is in the
+        CSV and the feature matrix of the same index. :func:`load_fit` reads
+        all three.
 
         Tensors are moved to CPU so the file loads without the device it was
         fitted on, and a failure here is warned about rather than raised: a
@@ -552,12 +596,42 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
         except Exception:
             _logger.warning("Could not record GP state to %s.", path, exc_info=True)
 
+    def _write_features(self, fit_index: int) -> None:
+        """Record the model inputs this fit was built on.
+
+        The matrix itself, as the fit held it, row for row with the subset CSV
+        of the same index. Written for every fit in full, so one fit reloads
+        from its own three files without the feature store: 82 MB for 40,000
+        rows of 512 float32 features. Written under a temporary name and then
+        renamed, so a file that exists is complete. A failure is warned about
+        rather than raised, as for the state.
+        """
+        assert self._subset_dir is not None
+        path = self._subset_dir / FEATURES_FILE_TEMPLATE.format(index=fit_index)
+        temporary = path.with_name(f".{path.name}.tmp")
+        try:
+            train_X, _ = self.get_train_data()
+            self._subset_dir.mkdir(parents=True, exist_ok=True)
+            with temporary.open("wb") as handle:
+                np.save(handle, train_X.detach().cpu().numpy(), allow_pickle=False)
+            os.replace(temporary, path)
+        except Exception:
+            _logger.warning(
+                "Could not record training features to %s.", path, exc_info=True
+            )
+        finally:
+            temporary.unlink(missing_ok=True)
+
     def _write_subset(
         self, archive: Sequence[Observation], subset: TrainingSubset
     ) -> None:
         """Record the chosen rows of this fit as a CSV."""
         assert self._subset_dir is not None
         self._subset_dir.mkdir(parents=True, exist_ok=True)
+        # Features left here by an earlier run would pass for this fit's if its
+        # own were never written.
+        features = FEATURES_FILE_TEMPLATE.format(index=self._fit_count)
+        (self._subset_dir / features).unlink(missing_ok=True)
         path = self._subset_dir / SUBSET_FILE_TEMPLATE.format(index=self._fit_count)
         with path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle)

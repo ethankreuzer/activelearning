@@ -32,11 +32,13 @@ outputs/ampc/single_fidelity_al/<run_name>/
 ├── training_steps_round_NNNN.csv       the per-step training series, as data
 ├── training_subsets/
 │   ├── training_subset_fit_KKKK.csv   the rows fit K trained on
-│   └── gp_state_fit_KKKK.pt           fit K's GP state dict
+│   ├── gp_state_fit_KKKK.pt           fit K's GP state dict
+│   └── training_features_fit_KKKK.npy the features fit K was built on
 ├── artifacts/
 │   ├── acquisition/general/round_NNNN/
 │   │   ├── scored_samples.csv         the 100k pool, fully annotated
 │   │   ├── selected_samples.csv       the selected rows only
+│   │   ├── acquisition_state.json     GIBBON's sampled max values
 │   │   └── score_distribution.png
 │   ├── oracle/general/round_NNNN/
 │   │   └── oracle_query_observations.csv
@@ -268,8 +270,21 @@ Fit *K*'s `model.state_dict()`: fitted hyperparameters plus the input and
 outcome transform buffers, on CPU. Kilobytes.
 
 **It does not contain the training data.** An exact GP conditions on its
-training set, so this file alone is useless — it is half of a pair, and
-`training_subset_fit_KKKK.csv` of the *same index* is the other half.
+training set, so this file alone is useless: it goes with
+`training_subset_fit_KKKK.csv` and `training_features_fit_KKKK.npy` of the
+*same index*.
+
+### 2.7b `training_subsets/training_features_fit_KKKK.npy`
+
+The feature matrix fit *K* was built on, as the fit held it: one row per row of
+`training_subset_fit_KKKK.csv`, in the same order, 512 MiniMol features in
+float32. These are the raw features; the input scaling is in the state dict.
+
+Saved because docked molecules are encoded live during the run and the encoder
+does not keep them. Every fit gets the whole matrix, about 82 MB at 40,000
+rows, so plan on roughly 0.7 GB for 10 rounds of 5,000 docks from a 20,000-row
+start. A failed write only warns (`Could not record training features`). Runs
+before 2026-11-29 do not have it.
 
 ### 2.8 `artifacts/oracle/general/round_NNNN/oracle_query_observations.csv`
 
@@ -283,13 +298,23 @@ initial archive reconstructs the archive at any round.
 with that round's surrogate: the distribution `reward_calibration` derived the
 round's `beta` and floor from (floor = 5th percentile;
 `beta = ln(K) / (p99 - median)`). Unclipped, and written **before training
-starts**, even if the calibration then fails. GIBBON's sampled max values are
-not saved, so do not count on recomputing it. Runs before 2026-11-29 do not
+starts**, even if the calibration then fails. Runs before 2026-11-29 do not
 have it.
 
 The derived `beta` and floor themselves are
 `sampler/s3gfn/reward/calibration/*` in `round_history.jsonl`, written only
 once sampling finishes.
+
+### 2.8c `artifacts/acquisition/general/round_NNNN/acquisition_state.json`
+
+`posterior_max_values`: the max values GIBBON drew when it was updated for the
+round (10 of them with `num_mv_samples: 10`), written right after that update.
+They are drawn from the global random generator and are GIBBON's only random
+part. Loaded into a GIBBON built on the same restored GP (section 5), they give
+that round's GIBBON for any molecule. Runs before 2026-11-29 do not have the
+file, and their GIBBON values cannot be redrawn the same.
+
+A failed write only warns (`could not save the acquisition state`).
 
 ### 2.9 `stage_history.jsonl` and `round_history.jsonl`
 
@@ -410,12 +435,19 @@ calibrated on the bulk, overconfident in the potent tail where the budget goes.
 ## 5. Restoring a round's GP
 
 ```python
+import torch
+
+from activelearning.runtime import RuntimeContext
 from activelearning.surrogate.subset_gp import load_fit
 from activelearning.surrogate.config import FixedFeatureGPSurrogateConfig
 
 # Build an UNFITTED surrogate with the run's exact configuration.
 # Read it off effective.surrogate in W&B, or run_manifest.json.
 surrogate = FixedFeatureGPSurrogateConfig(...).build()
+# The run's precision: unbound, it computes on the CPU in float64.
+surrogate.bind_runtime_context(
+    RuntimeContext(device=torch.device("cuda"), dtype=torch.float32)
+)
 
 restored = load_fit(
     "outputs/ampc/single_fidelity_al/<run_name>/training_subsets",
@@ -425,10 +457,37 @@ restored = load_fit(
 predictions = restored.predict(candidates)
 ```
 
-`load_fit` reads the CSV and the state dict of the same index and calls
-`restore()`, which rebuilds the model on those observations and loads the state
-instead of fitting. Also available: `read_training_subset(path)` for the rows
-alone.
+`load_fit` reads the CSV, the state dict and the saved features of the same
+index and calls `restore()`, which rebuilds the model on them and loads the
+state instead of fitting. No training molecule is encoded again. Also
+available: `read_training_subset(path)` for the rows alone.
+
+Runs from before 2026-11-29 have no saved features. `load_fit` refuses them
+unless given `allow_reencoding=True`, and the result need not match the fit.
+
+Only the **training** features are saved. A molecule predicted afterwards is
+looked up in the feature stores (the 10M library, the Prior and validation
+sets) or else encoded live.
+
+To get a round's GIBBON back as well, update an acquisition on the restored GP
+and replace the max values it draws with the saved ones. Fit `K` goes with
+`round_{K+1}`:
+
+```python
+import json
+from activelearning.surrogate.subset_gp import read_training_subset
+
+# Build the acquisition from the run's effective.acquisition config.
+acquisition.update(restored, read_training_subset(
+    "<run>/training_subsets/training_subset_fit_0003.csv"
+))
+with open("<run>/artifacts/acquisition/general/round_0004/acquisition_state.json") as f:
+    acquisition.load_state_dict(json.load(f))
+log_gibbon = acquisition.log_score(candidates)
+```
+
+`update` draws throwaway values, so the training rows are enough for it here.
+This example has not been run against a real run's files.
 
 The configuration must match what the run used — encoder, kernel, `ard`,
 `outputscale`, `prior_mean`, the transforms. The state dict is keyed to the
@@ -460,10 +519,10 @@ detects it.
 
 ### 6.2 A GP state dict is useless without its training set
 
-`gp_state_fit_KKKK.pt` holds no training data. Both halves are written together
-and gated on the same directory so the pair cannot be separated by
-configuration, but a human copying one file out of the directory can still
-break it.
+`gp_state_fit_KKKK.pt` holds no training data. It, the training CSV and the
+feature matrix are gated on the same directory so configuration cannot separate
+them, but a human copying one file out of the directory can still break the
+set.
 
 ### 6.3 Restoring needs a GPU
 
@@ -646,9 +705,9 @@ Notes for whoever picks it up:
 
 | | |
 |---|---|
-| Re-ask any round's GP a new question | **Yes** — `load_fit`, needs a GPU |
+| Re-ask any round's GP a new question | **Yes** — `load_fit`, needs a GPU. Runs before 2026-11-29 only by encoding the training molecules again |
 | Recompute any round's calibration, strata and figure | **Yes** — GP + the docked molecules are both saved |
-| Recompute the acquisition for any molecule | **Yes** — from the restored GP |
+| Recompute the acquisition for any molecule | **Yes** — from the restored GP and the round's `acquisition_state.json` (runs from 2026-11-29) |
 | Reconstruct the archive at any round | **Yes** — by replay |
 | Inspect what the policy generated and what was docked | **Yes** |
 | Redraw or recompute any per-step training curve | **Yes** — `training_steps_round_NNNN.csv` holds the series as data |

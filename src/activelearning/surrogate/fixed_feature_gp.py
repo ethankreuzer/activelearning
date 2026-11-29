@@ -381,6 +381,8 @@ class FixedFeatureGPSurrogate(BoTorchGPSurrogate):
         self,
         observations: Iterable[Observation],
         state_dict: dict[str, torch.Tensor],
+        *,
+        train_features: torch.Tensor | None = None,
     ) -> None:
         """Rebuild a fitted surrogate from its observations and saved state.
 
@@ -395,12 +397,19 @@ class FixedFeatureGPSurrogate(BoTorchGPSurrogate):
             The observations the saved surrogate was fitted to.
         state_dict : dict[str, torch.Tensor]
             The state returned by :meth:`get_state_dict` after that fit.
+        train_features : torch.Tensor, optional
+            The training inputs of that fit, as :meth:`get_train_data` returned
+            them: one row per observation, in order. When given, only the
+            targets are read from ``observations`` and nothing is encoded.
+            Without it the observations are encoded again, which reproduces the
+            fit only if the encoder returns the same features.
 
         Raises
         ------
         ValueError
-            If ``observations`` is empty, or if multi-fidelity mode is active
-            without fidelity confidences.
+            If ``observations`` is empty, if ``train_features`` does not have
+            one row of model inputs per observation, or if multi-fidelity mode
+            is active without fidelity confidences.
         RuntimeError
             If ``state_dict`` does not match the model this surrogate builds.
         """
@@ -412,7 +421,20 @@ class FixedFeatureGPSurrogate(BoTorchGPSurrogate):
                 "Multi-fidelity mode requires fidelity confidences to be set before "
                 "restoring. Call set_fidelity_confidences() first."
             )
-        self._train_X, self._train_Y = self._parse_observations(obs_list)
+        if train_features is None:
+            self._train_X, self._train_Y = self._parse_observations(obs_list)
+        else:
+            expected_shape = (
+                len(obs_list),
+                self._encoder.feature_dim + int(self._is_multi_fidelity),
+            )
+            if tuple(train_features.shape) != expected_shape:
+                raise ValueError(
+                    f"train_features must have shape {expected_shape}, got "
+                    f"{tuple(train_features.shape)}."
+                )
+            self._train_X = train_features.to(device=self.device, dtype=self.dtype)
+            self._train_Y = self._collect_targets(obs_list)
         self._build_model(self._train_X, self._train_Y)
         assert self.model is not None
         self.model.load_state_dict(state_dict)
@@ -511,12 +533,15 @@ class FixedFeatureGPSurrogate(BoTorchGPSurrogate):
         if not obs_list:
             raise ValueError("Cannot parse an empty observation iterable.")
         train_X = self._encode_items(obs_list)
-        train_Y = torch.as_tensor(
-            [float(observation.y) for observation in obs_list],
+        return train_X, self._collect_targets(obs_list)
+
+    def _collect_targets(self, observations: list[Observation]) -> torch.Tensor:
+        """Return the targets as a column on the runtime device and dtype."""
+        return torch.as_tensor(
+            [float(observation.y) for observation in observations],
             dtype=self.dtype,
             device=self.device,
         ).unsqueeze(-1)
-        return train_X, train_Y
 
     def _encode_items(self, items: list[Candidate | Observation]) -> torch.Tensor:
         """Encode fixed features and append the fidelity confidence if enabled."""

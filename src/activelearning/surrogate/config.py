@@ -403,8 +403,9 @@ class SubsetFixedFeatureGPSurrogateConfig(FixedFeatureGPSurrogateConfig):
     training_subset : TrainingSubsetSelectorConfig
         How each fit chooses its training rows from the archive.
     subset_dir : Path, optional
-        Directory receiving one CSV of the chosen rows per fit. ``null`` writes
-        nothing.
+        Directory receiving, per fit, a CSV of the chosen rows, the fitted GP
+        state and the rows' feature matrix (82 MB at 40,000 rows). ``null``
+        writes nothing.
     """
 
     type: Literal["SubsetFixedFeatureGPSurrogate"] = (  # type: ignore[assignment]

@@ -10,6 +10,7 @@ import gpytorch
 import math
 import warnings
 
+import numpy as np
 import pytest
 import torch
 from botorch.exceptions.errors import ModelFittingError
@@ -40,6 +41,7 @@ from activelearning.surrogate.fixed_feature_gp import (
     _isotropic_dim_scaled_kernel,
     accept_abnormal_lbfgsb_warnings,
 )
+from activelearning.surrogate import subset_gp as subset_module
 from activelearning.surrogate.subset_gp import (
     SubsetFixedFeatureGPSurrogate,
     load_fit,
@@ -1143,6 +1145,98 @@ def test_load_fit_restores_a_rounds_predictions_exactly(
 
     assert actual["mean"] == pytest.approx(expected["mean"])
     assert actual["std"] == pytest.approx(expected["std"])
+
+
+def test_each_fit_saves_the_features_it_was_built_on(tmp_path: Path) -> None:
+    """Row for row with the subset CSV, bit for bit with what the GP holds."""
+    archive = _observations()
+    surrogate = _subset_surrogate(tmp_path, size=5)
+
+    for fit_index, targets_scale in enumerate((1.0, 2.0)):
+        surrogate.fit(
+            [Observation(x=o.x, y=targets_scale * o.y) for o in archive]
+        )
+        saved = np.load(tmp_path / f"training_features_fit_{fit_index:04d}.npy")
+        train_X, _ = surrogate.get_train_data()
+        rows = read_training_subset(
+            tmp_path / f"training_subset_fit_{fit_index:04d}.csv"
+        )
+
+        np.testing.assert_array_equal(saved, train_X.numpy())
+        assert saved.dtype == train_X.numpy().dtype
+        np.testing.assert_array_equal(
+            saved,
+            _SmilesFeatureEncoder()
+            .encode([row.x for row in rows], device=torch.device("cpu"))
+            .numpy(),
+        )
+
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_load_fit_uses_the_saved_features_and_encodes_nothing(
+    tmp_path: Path,
+) -> None:
+    """The reloaded GP must not depend on the encoder repeating itself."""
+    surrogate = _subset_surrogate(tmp_path, size=5)
+    surrogate.fit(_observations())
+    saved_X, saved_Y = surrogate.get_train_data()
+    encoder = _SmilesFeatureEncoder()
+
+    restored = load_fit(tmp_path, 0, FixedFeatureGPSurrogate(encoder))
+
+    assert encoder.calls == []
+    restored_X, restored_Y = restored.get_train_data()
+    assert torch.equal(restored_X, saved_X)
+    assert torch.equal(restored_Y, saved_Y)
+
+
+def test_load_fit_will_not_encode_again_unless_asked(tmp_path: Path) -> None:
+    """A fit without saved features must not be re-encoded silently."""
+    surrogate = _subset_surrogate(tmp_path, size=5)
+    surrogate.fit(_observations())
+    candidates = [Candidate(x="CCO"), Candidate(x="NCCCN")]
+    expected = surrogate.predict(candidates)
+    (tmp_path / "training_features_fit_0000.npy").unlink()
+    encoder = _SmilesFeatureEncoder()
+
+    with pytest.raises(FileNotFoundError, match="allow_reencoding"):
+        load_fit(tmp_path, 0, FixedFeatureGPSurrogate(encoder))
+    restored = load_fit(
+        tmp_path, 0, FixedFeatureGPSurrogate(encoder), allow_reencoding=True
+    )
+
+    assert encoder.calls
+    assert restored.predict(candidates)["mean"] == pytest.approx(expected["mean"])
+
+
+def test_restore_rejects_features_that_do_not_cover_the_observations() -> None:
+    fitted = _fitted()
+    train_X, _ = fitted.get_train_data()
+
+    with pytest.raises(ValueError, match="train_features must have shape"):
+        FixedFeatureGPSurrogate(_SmilesFeatureEncoder()).restore(
+            _observations(), fitted.get_state_dict(), train_features=train_X[:-1]
+        )
+
+
+def test_a_failed_feature_write_does_not_end_the_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full_disk(*args: Any, **kwargs: Any) -> None:
+        raise OSError("disk quota exceeded")
+
+    monkeypatch.setattr(subset_module.np, "save", full_disk)
+    # Left by an earlier run into the same directory.
+    (tmp_path / "training_features_fit_0000.npy").write_bytes(b"stale")
+    surrogate = _subset_surrogate(tmp_path, size=5)
+
+    surrogate.fit(_observations())
+
+    assert surrogate.is_fitted()
+    assert (tmp_path / "gp_state_fit_0000.pt").is_file()
+    assert not list(tmp_path.glob("*training_features*"))
+    assert not list(tmp_path.glob(".*.tmp"))
 
 
 def test_load_fit_restores_each_round_separately(tmp_path: Path) -> None:

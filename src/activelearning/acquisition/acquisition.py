@@ -1,6 +1,6 @@
 import math
 from abc import ABC
-from typing import Callable, ClassVar, Iterable, Literal, Optional
+from typing import Any, Callable, ClassVar, Iterable, Literal, Mapping, Optional
 
 from activelearning.runtime import ALRuntimeMixin
 from activelearning.surrogate.surrogate import Surrogate
@@ -213,6 +213,32 @@ class Acquisition(ABC, ALRuntimeMixin):
             else self.score(cand_list, cost_weighting=cost_weighting)
         )
         return scores, log_of_scores(scores, self.score_scale)
+
+    def get_state_dict(self) -> Optional[dict[str, Any]]:
+        """Return what :meth:`update` drew at random and a restore cannot redo.
+
+        Returns
+        -------
+        result : Optional[dict[str, Any]]
+            JSON-serializable state, or ``None`` when there is none to keep,
+            which is the default.
+        """
+        return None
+
+    def load_state_dict(self, state_dict: Mapping[str, Any]) -> None:
+        """Replace what :meth:`update` drew with a saved state.
+
+        Parameters
+        ----------
+        state_dict : Mapping[str, Any]
+            A state returned by :meth:`get_state_dict`.
+
+        Raises
+        ------
+        NotImplementedError
+            If the acquisition saves no state.
+        """
+        raise NotImplementedError(f"{self.__class__.__name__} saves no state.")
 
     def score_batches(
         self,

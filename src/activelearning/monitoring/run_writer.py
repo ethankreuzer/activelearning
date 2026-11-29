@@ -169,6 +169,24 @@ class RunWriter(ABC):
             measurements themselves rather than its metrics.
         """
 
+    def record_acquisition_state(
+        self,
+        *,
+        round_index: int,
+        state: Mapping[str, Any] | None,
+    ) -> None:
+        """Persist what this round's acquisition update drew, immediately.
+
+        A no-op by default, like :meth:`record_stage`.
+
+        Parameters
+        ----------
+        round_index : int
+            The round that was scored with this state.
+        state : Mapping[str, Any] | None
+            The acquisition's JSON-serializable state. ``None`` writes nothing.
+        """
+
 
 class JSONLinesRunWriter(RunWriter):
     """Write durable run outputs as JSON, JSONL, CSV, and local figure artifacts.
@@ -320,6 +338,36 @@ class JSONLinesRunWriter(RunWriter):
             handle.write(json.dumps(payload, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+
+    def record_acquisition_state(
+        self,
+        *,
+        round_index: int,
+        state: Mapping[str, Any] | None,
+    ) -> None:
+        """Write the state to the round's ``acquisition_state.json``.
+
+        The file is
+        ``artifacts/acquisition/general/round_NNNN/acquisition_state.json``,
+        replaced atomically.
+        """
+        if not self._started:
+            raise RuntimeError("Call start_run() before recording acquisition state.")
+        if state is None:
+            return
+        path = (
+            self.output_dir
+            / "artifacts"
+            / "acquisition"
+            / "general"
+            / f"round_{round_index:04d}"
+            / "acquisition_state.json"
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"round_index": round_index, **state}
+        temporary = path.with_name(f".{path.name}.tmp")
+        temporary.write_text(json.dumps(payload, sort_keys=True) + "\n")
+        os.replace(temporary, path)
 
     def _write_stage_observations(
         self,

@@ -242,6 +242,20 @@ def active_learning(
             if surrogate.is_fitted():
                 with profile_operation(profiling, "acquisition/update"):
                     acquisition.update(surrogate, observations)
+                # What the update drew at random (GIBBON's max values) is kept
+                # nowhere else, so it is saved now, before the hours that follow.
+                if run_writer is not None:
+                    try:
+                        run_writer.record_acquisition_state(
+                            round_index=num_rounds + 1,
+                            state=acquisition.get_state_dict(),
+                        )
+                    except Exception:
+                        _logger.warning(
+                            "Round %d: could not save the acquisition state.",
+                            num_rounds + 1,
+                            exc_info=True,
+                        )
 
             # Let the sampler build its candidate pool from the current acquisition,
             # observations, and oracle cost model.

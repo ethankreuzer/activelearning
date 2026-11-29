@@ -1689,8 +1689,7 @@ def write_prior_score_log(
     """Write the prior sample's log scores for one round, gzipped.
 
     The distribution the round's ``beta`` and log-score floor were derived
-    from. It cannot be recomputed after the run, because the acquisition's
-    sampled max values are not saved.
+    from, kept so reading it takes no GPU and no restored surrogate.
 
     Parameters
     ----------

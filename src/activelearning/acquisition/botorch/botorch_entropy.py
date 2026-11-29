@@ -15,7 +15,7 @@ import logging
 import warnings
 from abc import abstractmethod
 from types import MethodType
-from typing import Any, Callable, ClassVar, Iterable, Literal, Optional
+from typing import Any, Callable, ClassVar, Iterable, Literal, Mapping, Optional
 
 import torch
 from botorch.acquisition.max_value_entropy_search import (
@@ -83,6 +83,56 @@ class _MaxValueEntropyBase(QBatchBoTorchAcquisition):
         self._candidate_set_spec = candidate_set_spec
         self._num_mv_samples = num_mv_samples
         self._fallback_active = False
+
+    def get_state_dict(self) -> Optional[dict[str, Any]]:
+        """Return the sampled max values, or ``None`` before :meth:`update`.
+
+        They are drawn from the global random generator each time the BoTorch
+        object is built. For GIBBON they are its only random part, so with the
+        same surrogate they reproduce its scores. qMES draws more than these.
+
+        Returns
+        -------
+        result : Optional[dict[str, Any]]
+            ``{"posterior_max_values": ...}`` as nested lists of floats.
+        """
+        if self._botorch_acqf is None:
+            return None
+        values = self._botorch_acqf.posterior_max_values
+        return {"posterior_max_values": values.detach().cpu().tolist()}
+
+    def load_state_dict(self, state_dict: Mapping[str, Any]) -> None:
+        """Replace the sampled max values with saved ones.
+
+        Call :meth:`update` with the restored surrogate first. It draws new
+        values, which this then replaces; the next update draws again.
+
+        Parameters
+        ----------
+        state_dict : Mapping[str, Any]
+            A state returned by :meth:`get_state_dict`. Other keys are ignored.
+
+        Raises
+        ------
+        RuntimeError
+            If :meth:`update` has not been called.
+        ValueError
+            If the saved values do not have the shape this acquisition draws,
+            as when ``num_mv_samples`` differs.
+        """
+        acqf = self._require_botorch_acqf()
+        current = acqf.posterior_max_values
+        saved = torch.tensor(
+            state_dict["posterior_max_values"],
+            dtype=current.dtype,
+            device=current.device,
+        )
+        if saved.shape != current.shape:
+            raise ValueError(
+                f"Saved max values have shape {tuple(saved.shape)}, but this "
+                f"acquisition draws {tuple(current.shape)}."
+            )
+        acqf.posterior_max_values = saved
 
     def bind_runtime_context(self, runtime_context: RuntimeContext) -> None:
         """Bind runtime context to this acquisition and its candidate set spec."""

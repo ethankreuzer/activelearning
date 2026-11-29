@@ -49,7 +49,9 @@ surrogate:
   type: SubsetFixedFeatureGPSurrogate
   encoder:
     # Rows are looked up by SMILES, so any subset of the 10M is served from the
-    # store; molecules outside it are encoded live and NOT kept. Nothing the
+    # store; molecules outside it are encoded live and NOT kept in it. (The
+    # features each GP fit trains on are saved separately, under subset_dir, so
+    # a fit reloads without encoding them again.) Nothing the
     # policy samples while training is worth persisting: that is ~240,000
     # molecules a round against ~1,700 rows of cross-round reuse, because a
     # GFlowNet samples novel structures rather than revisiting last round's.
@@ -350,8 +352,7 @@ sampler:
   training_step_log_path: outputs/ampc/single_fidelity_al/${run_name}/training_steps_round_{round}.csv
   # The log GIBBON of all 83,811 prior molecules, one file a round: the
   # distribution reward_calibration derived that round's beta and floor from.
-  # Written before training starts. It cannot be recomputed after the run,
-  # since GIBBON's sampled max values are not saved.
+  # Written before training starts. Reading it needs no GPU or restored GP.
   prior_score_log_path: outputs/ampc/single_fidelity_al/${run_name}/artifacts/sampler/s3gfn/reward/calibration/round_{round}/prior_log_gibbon.csv.gz
 
 # Removes every candidate with SA >= sa_threshold from the 100k pool BEFORE the

@@ -1,4 +1,5 @@
 import csv
+import json
 import pytest
 from itertools import count
 from unittest.mock import Mock
@@ -1419,3 +1420,69 @@ def test_the_docked_chemistry_is_absent_unless_it_is_configured(
             for key in round_record["metrics"]
             if key.startswith("active_learning/docked/")
         ]
+
+
+class _StatefulAcquisition(DummyAcquisition):
+    """An acquisition whose update leaves something to save."""
+
+    def get_state_dict(self):
+        return {"posterior_max_values": [[0.5], [0.75]]}
+
+
+def _run_two_rounds(tmp_path, acquisition, score_fn=float) -> None:
+    """Run two rounds, each updating the acquisition and querying once."""
+    active_learning(
+        dataset=ListDataset(),
+        surrogate=DummyMeanSurrogate(),
+        acquisition=acquisition,
+        sampler=PoolScoreSampler(
+            candidate_pool=[Candidate(1, fidelity=0), Candidate(2, fidelity=0)],
+            num_samples=2,
+        ),
+        selector=TopKAcquisitionSelector(num_samples=1),
+        oracle=MultiFidelityOracle(
+            fidelity_configs={
+                0: {
+                    "cost_per_sample": 1.0,
+                    "score_fn": score_fn,
+                    "fidelity_confidence": 1.0,
+                }
+            }
+        ),
+        budget=Budget(available_budget=2.0, schedule=lambda _: 1.0),
+        run_writer=JSONLinesRunWriter(output_dir=tmp_path),
+    )
+
+
+def test_acquisition_state_is_on_disk_before_the_oracle_runs(tmp_path) -> None:
+    """It cannot be redrawn, so a round that dies in docking must keep it."""
+    on_disk_at_query: list[list[str]] = []
+
+    def score_fn(value):
+        on_disk_at_query.append(
+            sorted(p.parent.name for p in tmp_path.rglob("acquisition_state.json"))
+        )
+        return float(value)
+
+    _run_two_rounds(tmp_path, _StatefulAcquisition(), score_fn)
+
+    assert on_disk_at_query == [["round_0001"], ["round_0001", "round_0002"]]
+    path = (
+        tmp_path
+        / "artifacts/acquisition/general/round_0002/acquisition_state.json"
+    )
+    assert json.loads(path.read_text()) == {
+        "round_index": 2,
+        "posterior_max_values": [[0.5], [0.75]],
+    }
+
+
+def test_an_unsavable_acquisition_state_does_not_end_the_run(tmp_path) -> None:
+    class Unserializable(DummyAcquisition):
+        def get_state_dict(self):
+            return {"posterior_max_values": object()}
+
+    _run_two_rounds(tmp_path, Unserializable())
+
+    rounds = (tmp_path / "round_history.jsonl").read_text().splitlines()
+    assert len(rounds) == 2

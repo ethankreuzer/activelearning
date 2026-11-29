@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from types import SimpleNamespace
 from typing import Any
@@ -547,6 +548,34 @@ def test_score_with_log_is_finite_where_the_score_underflows(
 
     assert values == [0.0] * len(candidates)
     assert np.isfinite(logs).all()
+
+
+def test_saved_max_values_reproduce_the_scores_after_a_new_update(
+    sf_observations: list[Observation], candidates: list[Candidate]
+) -> None:
+    surrogate = _sf_surrogate(sf_observations)
+    original, restored = (
+        QLowerBoundMaxValueEntropy(
+            candidate_set_spec=TrainDataCandidateSetSpec(), log_space=True
+        )
+        for _ in range(2)
+    )
+    assert original.get_state_dict() is None
+    scores = _score(original, surrogate, sf_observations, candidates)
+    log_scores = original.log_score(candidates)
+    state = json.loads(json.dumps(original.get_state_dict()))
+    with pytest.raises(RuntimeError, match="update"):
+        restored.load_state_dict(state)
+
+    torch.manual_seed(99)  # a later update draws other max values
+    restored.update(surrogate, sf_observations)
+    assert restored.score(candidates) != scores
+    restored.load_state_dict(state)
+
+    assert restored.score(candidates) == scores
+    assert restored.log_score(candidates) == log_scores
+    with pytest.raises(ValueError, match="shape"):
+        restored.load_state_dict({"posterior_max_values": [[1.0]]})
 
 
 def test_mf_wrapper_log_output_includes_log_cost(
