@@ -19,6 +19,7 @@ from typing import Any, Callable, ClassVar, Iterable, Literal, Mapping, Optional
 
 import torch
 from botorch.acquisition.max_value_entropy_search import (
+    CLAMP_LB,
     qLowerBoundMaxValueEntropy as _qLBMES,
     qMaxValueEntropy as _qMES,
 )
@@ -29,6 +30,10 @@ from activelearning.acquisition.botorch.botorch_acquisition import (
 from activelearning.acquisition.botorch.candidate_set import (
     CandidateSetSpec,
     TrainDataCandidateSetSpec,
+)
+from activelearning.acquisition.botorch.chunked_max_values import (
+    MAX_VALUE_POSTERIOR_CHUNK_SIZE,
+    ChunkedMaxValueSamplingMixin,
 )
 from activelearning.acquisition.botorch.log_space_gibbon import (
     LogOutputQLowerBoundMaxValueEntropy,
@@ -83,6 +88,81 @@ class _MaxValueEntropyBase(QBatchBoTorchAcquisition):
         self._candidate_set_spec = candidate_set_spec
         self._num_mv_samples = num_mv_samples
         self._fallback_active = False
+        self._fallback_error: str | None = None
+        self._candidate_set_record: dict[str, Any] | None = None
+        self._candidate_set_unreported = False
+
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return what the built acquisition computes with, beyond its config.
+
+        Returns
+        -------
+        result : dict[str, Any]
+            Empty before :meth:`update`. Per-round values -- the candidate set
+            and the sampled max values -- are not settings and are left out.
+        """
+        if self._botorch_acqf is None:
+            return {}
+        acqf = self._botorch_acqf
+        acqf_class = type(acqf)
+        information_gain = getattr(acqf, "_compute_information_gain", None)
+        function = getattr(information_gain, "__func__", information_gain)
+        settings = {
+            "acquisition_class": f"{type(self).__module__}.{type(self).__name__}",
+            "botorch_class": f"{acqf_class.__module__}.{acqf_class.__name__}",
+            "information_gain": (
+                None
+                if function is None
+                else f"{function.__module__}.{function.__qualname__}"
+            ),
+            "use_gumbel": getattr(acqf, "use_gumbel", None),
+            "num_mv_samples": getattr(acqf, "num_mv_samples", None),
+            "maximize": self.maximize,
+            "target_fidelity_value": self._resolved_target_fidelity_value,
+            "score_chunk_size": self._score_chunk_size,
+            "variance_clamp_lower_bound": CLAMP_LB,
+            # None means BoTorch draws them from one posterior over the support.
+            "max_value_posterior_chunk_size": (
+                MAX_VALUE_POSTERIOR_CHUNK_SIZE
+                if isinstance(acqf, ChunkedMaxValueSamplingMixin)
+                else None
+            ),
+        }
+        return settings
+
+    def drain_round_diagnostics(
+        self, *, include_figures: bool, max_points: int
+    ) -> tuple[dict[str, int | float], dict[str, Any]]:
+        """Return the size of the support the max values were sampled from.
+
+        Parameters
+        ----------
+        include_figures : bool
+            Ignored; there are no figures.
+        max_points : int
+            Ignored.
+
+        Returns
+        -------
+        tuple[dict[str, int | float], dict[str, Any]]
+            Metrics under ``acquisition/candidate_set/``, reported once for each
+            build, and no figures.
+        """
+        del include_figures, max_points
+        record = self._candidate_set_record
+        if record is None or not self._candidate_set_unreported:
+            return {}, {}
+        self._candidate_set_unreported = False
+        metrics: dict[str, int | float] = {
+            "acquisition/candidate_set/support_size": record["support_size"],
+            "acquisition/candidate_set/capped": int(record["kind"] == "capped"),
+            "acquisition/candidate_set/fallback_used": int(
+                record["kind"] == "fallback"
+            ),
+        }
+        if record["sampled_size"] is not None:
+            metrics["acquisition/candidate_set/sampled_size"] = record["sampled_size"]
+        return metrics, {}
 
     def get_state_dict(self) -> Optional[dict[str, Any]]:
         """Return the sampled max values, or ``None`` before :meth:`update`.
@@ -94,12 +174,17 @@ class _MaxValueEntropyBase(QBatchBoTorchAcquisition):
         Returns
         -------
         result : Optional[dict[str, Any]]
-            ``{"posterior_max_values": ...}`` as nested lists of floats.
+            ``posterior_max_values`` as nested lists of floats, and
+            ``candidate_set``: the sizes and kind of the support they were
+            sampled from, with the error that forced a fallback.
         """
         if self._botorch_acqf is None:
             return None
         values = self._botorch_acqf.posterior_max_values
-        return {"posterior_max_values": values.detach().cpu().tolist()}
+        state = {"posterior_max_values": values.detach().cpu().tolist()}
+        if self._candidate_set_record is not None:
+            state["candidate_set"] = dict(self._candidate_set_record)
+        return state
 
     def load_state_dict(self, state_dict: Mapping[str, Any]) -> None:
         """Replace the sampled max values with saved ones.
@@ -170,13 +255,16 @@ class _MaxValueEntropyBase(QBatchBoTorchAcquisition):
                 f"{self.__class__.__name__} not updated with surrogate before building acquisition."
             )
 
+        # Dropped first, so a failed build cannot leave last round's record.
+        self._candidate_set_record = None
+
         if self._fallback_active:
             candidate_set = self._build_fallback_candidate_set()
-            return self._construct_botorch_acquisition(candidate_set)
+            return self._construct_and_record(candidate_set, "fallback")
 
         capped = self._capped_candidate_set()
         if capped is not None:
-            return self._construct_botorch_acquisition(capped)
+            return self._construct_and_record(capped, "capped")
 
         candidate_set: torch.Tensor | None = None
         retry_info: tuple[str, str, int] | None = None
@@ -185,7 +273,7 @@ class _MaxValueEntropyBase(QBatchBoTorchAcquisition):
                 self._botorch_surrogate,
                 target_fidelity_value=self._resolved_target_fidelity_value,
             )
-            return self._construct_botorch_acquisition(candidate_set)
+            return self._construct_and_record(candidate_set, "full")
         except (torch.OutOfMemoryError, MemoryError, RuntimeError, ValueError) as error:
             if not self._is_retryable_error(error):
                 raise
@@ -210,18 +298,46 @@ class _MaxValueEntropyBase(QBatchBoTorchAcquisition):
             )
         error_type, error_message, original_support_size = retry_info
         self._fallback_active = True
+        self._fallback_error = (
+            f"{error_type} on the full support of {original_support_size}: "
+            f"{error_message}"
+        )
         if self._botorch_surrogate.device.type == "cuda":
             torch.cuda.empty_cache()
-        warnings.warn(
+        message = (
             f"{self._display_name} candidate support failed with "
             f"{error_type}: {error_message}. Retrying with "
             f"full support size {original_support_size} using "
             f"{self._candidate_set_spec.fallback_size} deterministic "
-            "fidelity/target-stratified observations.",
-            UserWarning,
-            stacklevel=2,
+            "fidelity/target-stratified observations."
         )
-        return self._construct_botorch_acquisition(self._build_fallback_candidate_set())
+        # Logged as well: a Python warning is easy to lose in a job's output.
+        _logger.warning(message)
+        warnings.warn(message, UserWarning, stacklevel=2)
+        return self._construct_and_record(
+            self._build_fallback_candidate_set(), "fallback"
+        )
+
+    def _construct_and_record(
+        self,
+        candidate_set: torch.Tensor,
+        kind: Literal["full", "capped", "fallback"],
+    ) -> Any:
+        """Build the BoTorch object, then record what its support was."""
+        acqf = self._construct_botorch_acquisition(candidate_set)
+        sampled = getattr(acqf, "candidate_set", None)
+        self._candidate_set_record = {
+            "kind": kind,
+            # The rows chosen here, and the rows BoTorch samples over once it
+            # has appended the model's training inputs to them.
+            "support_size": int(candidate_set.shape[0]),
+            "sampled_size": (
+                int(sampled.shape[-2]) if isinstance(sampled, torch.Tensor) else None
+            ),
+            "fallback_error": self._fallback_error if kind == "fallback" else None,
+        }
+        self._candidate_set_unreported = True
+        return acqf
 
     @abstractmethod
     def _construct_botorch_acquisition(self, candidate_set: torch.Tensor) -> Any:

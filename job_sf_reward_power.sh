@@ -46,7 +46,7 @@ export HF_HUB_OFFLINE=1
 #   - acquisition.log_space=true   underflow-safe GIBBON internals; value-scale
 #       output is kept by log_output=false above, so LogSpaceQLowerBoundMaxValueEntropy
 #       is used rather than the log-output variant (see botorch_entropy.py)
-# (surrogate.variational_objective=PredictiveLogLikelihood and
+# (surrogate.training_params.variational_objective=PredictiveLogLikelihood and
 # sampler.performance_mode=optimized already come from the base config.)
 uv run --no-sync python scripts/run_with_sigterm_flush.py \
   config/ampc/s3gfn_minimol_ampc_variational_single_fidelity.yaml \

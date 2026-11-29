@@ -102,6 +102,17 @@ class FeatureStoreEncoder(FixedEncoder):
         )
         self._extras: list[tuple[np.ndarray, dict[str, int]]] | None = None
 
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return the stores read, and the encoder that fills what they lack."""
+        return super().get_resolved_settings() | {
+            "store_path": str(self._store_path),
+            "smiles_path": str(self._smiles_path),
+            "extra_stores": [
+                [str(store), str(smiles)] for store, smiles in self._extra_paths
+            ],
+            "inner": self._inner.get_resolved_settings(),
+        }
+
     def bind_runtime_context(self, runtime_context: RuntimeContext) -> None:
         """Bind runtime settings to this encoder and the one it wraps."""
         super().bind_runtime_context(runtime_context)

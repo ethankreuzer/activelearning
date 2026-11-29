@@ -405,7 +405,9 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
         subset_dir: Optional[Path] = None,
         ard: bool = True,
         kernel: Literal["rbf", "matern"] = "rbf",
+        lengthscale_prior: bool = True,
         outputscale: bool = False,
+        constant_kernel: bool = False,
         prior_mean: Optional[float] = None,
         noise_std_floor: Optional[float] = None,
         scale_inputs: bool = True,
@@ -432,9 +434,9 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
             deliberately: an exact GP's state dict does not carry the data it
             conditions on, so one setting governs all three, paired by index.
             :func:`load_fit` reads a round back.
-        ard, kernel, outputscale, prior_mean, noise_std_floor, scale_inputs,
-        standardize_outputs, fit_kwargs, max_cholesky_size,
-        accept_abnormal_lbfgsb, is_multi_fidelity
+        ard, kernel, lengthscale_prior, outputscale, constant_kernel,
+        prior_mean, noise_std_floor, scale_inputs, standardize_outputs,
+        fit_kwargs, max_cholesky_size, accept_abnormal_lbfgsb, is_multi_fidelity
             As for :class:`FixedFeatureGPSurrogate`. A saved ``state_path`` is
             not supported: it assumes the exact training set it was fitted on.
         """
@@ -442,7 +444,9 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
             encoder,
             ard=ard,
             kernel=kernel,
+            lengthscale_prior=lengthscale_prior,
             outputscale=outputscale,
+            constant_kernel=constant_kernel,
             prior_mean=prior_mean,
             noise_std_floor=noise_std_floor,
             scale_inputs=scale_inputs,
@@ -458,6 +462,13 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
         self._fit_profiling: dict[str, float] = {}
         self._last_composition: dict[str, int | float] = {}
         self.last_subset: TrainingSubset | None = None
+
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Add the training-subset selector to the GP's settings."""
+        settings = super().get_resolved_settings()
+        if not settings:
+            return {}
+        return settings | {"training_subset": self._selector.get_resolved_settings()}
 
     def fit(self, observations: Iterable[Observation]) -> None:
         """Select the training rows from the archive and fit on them alone.

@@ -19,6 +19,16 @@ from torch.nn.utils.rnn import pad_sequence
 
 from activelearning.sampler.s3gfn._optional import require_rdkit
 
+#: Tanimoto similarity at which the reward policy treats two molecules as the
+#: same neighbourhood, when no ``similarity_threshold`` is given.
+DEFAULT_SIMILARITY_THRESHOLD = 0.75
+#: The Morgan fingerprint that similarity is measured on.
+FINGERPRINT_RADIUS = 2
+FINGERPRINT_BITS = 2048
+#: Weight of the lowest-scoring entry in reward-prioritized sampling, when
+#: scores must be shifted to be positive.
+PRIORITY_EPSILON = 1.0e-6
+
 
 @dataclass(frozen=True)
 class _ReplayEntry:
@@ -116,7 +126,11 @@ class ReplayBuffer:
             raise ValueError("pad_token_id must be nonnegative.")
         if capacity <= 0:
             raise ValueError("capacity must be positive.")
-        threshold = 0.75 if similarity_threshold is None else similarity_threshold
+        threshold = (
+            DEFAULT_SIMILARITY_THRESHOLD
+            if similarity_threshold is None
+            else similarity_threshold
+        )
         if not 0.0 <= threshold <= 1.0:
             raise ValueError("similarity_threshold must be between zero and one.")
         if policy not in {"reward", "fifo"}:
@@ -270,8 +284,8 @@ class ReplayBuffer:
             fidelity_index=fidelity_index,
             fingerprint=AllChem.GetMorganFingerprintAsBitVect(
                 molecule,
-                radius=2,
-                nBits=2048,
+                radius=FINGERPRINT_RADIUS,
+                nBits=FINGERPRINT_BITS,
             ),
         )
         return self._add_reward(entry)
@@ -383,7 +397,7 @@ class ReplayBuffer:
             )
             minimum = float(weights.min())
             if minimum <= 0.0:
-                weights = weights - minimum + 1.0e-6
+                weights = weights - minimum + PRIORITY_EPSILON
             if float(weights.sum()) == 0.0:
                 weights.fill_(1.0)
             indices = torch.multinomial(

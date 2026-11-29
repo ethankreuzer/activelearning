@@ -99,6 +99,10 @@ from activelearning.runtime import RuntimeContext
 from activelearning.surrogate.botorch_surrogate import BoTorchGPSurrogate
 from activelearning.surrogate.gp_hyperparameters import gp_hyperparameters
 from activelearning.surrogate.encoder import FixedEncoder
+from activelearning.surrogate.resolved_settings import (
+    describe_fixed_feature_gp,
+    initial_hyperparameters,
+)
 from activelearning.utils.types import Candidate, Observation
 
 
@@ -282,6 +286,7 @@ class FixedFeatureGPSurrogate(BoTorchGPSurrogate):
         # handler decides whether an attempt counts as a success, must not
         # change because the round wants a number out of it.
         self._fit_warnings: dict[str, float] = {}
+        self._initial_hyperparameters: dict[str, Any] = {}
         super().__init__(
             scale_inputs=scale_inputs,
             standardize_outputs=standardize_outputs,
@@ -612,6 +617,25 @@ class FixedFeatureGPSurrogate(BoTorchGPSurrogate):
             self._fix_prior_mean(self._prior_mean)
         if self._noise_std_floor is not None:
             self._floor_noise(self._noise_std_floor)
+        # Read now, before the fit moves them.
+        self._initial_hyperparameters = initial_hyperparameters(
+            self.model,
+            mean_is_fixed=self._prior_mean is not None,
+            noise_has_floor=self._noise_std_floor is not None,
+        )
+
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return what the built GP computes with, beyond its config.
+
+        Returns
+        -------
+        dict[str, Any]
+            See :func:`~activelearning.surrogate.resolved_settings.describe_fixed_feature_gp`.
+            Empty before the model is built.
+        """
+        if self.model is None:
+            return {}
+        return describe_fixed_feature_gp(self)
 
     def _floor_noise(self, noise_std_floor: float) -> None:
         """Raise the likelihood's noise lower bound to ``noise_std_floor``.

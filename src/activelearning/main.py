@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shlex
 import socket
 import subprocess
@@ -123,8 +124,16 @@ def _parse_args(
 
 def process_arguments(
     argv: Sequence[str] | None = None,
+    *,
+    dropped_settings: list[str] | None = None,
 ) -> tuple[DictConfig, "ActiveLearningConfig", list[Path], list[str]]:
-    """Parse CLI arguments, load configs, and validate the merged config."""
+    """Parse CLI arguments, load configs, and validate the merged config.
+
+    A setting nothing reads stops the run; see
+    :func:`~activelearning.utils.unknown_settings.check_unknown_settings`.
+    The leftovers of a section whose ``type`` an override changed are removed
+    from the returned raw config, and appended to ``dropped_settings`` if given.
+    """
     args, unknown = _parse_args(argv)
 
     configs = [arg for arg in args.args if "=" not in arg]
@@ -155,15 +164,31 @@ def process_arguments(
 
     from activelearning.config import ActiveLearningConfig
     from activelearning.utils.config_loader import parse_config
+    from activelearning.utils.unknown_settings import check_unknown_settings
 
     cfg = parse_config(raw_cfg, ActiveLearningConfig)
+    layers = [OmegaConf.load(config) for config in configs]
+    if overrides:
+        layers.append(OmegaConf.from_dotlist(overrides))
+    dropped = check_unknown_settings(layers, raw_cfg, cfg)
+    if dropped:
+        _module_logger.warning(
+            "A later override changed a section's type, so these settings of the "
+            "old type are not used and are left out of the logged config: %s.",
+            ", ".join(dropped),
+        )
+        if dropped_settings is not None:
+            dropped_settings.extend(dropped)
     return raw_cfg, cfg, config_paths, overrides
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Load config, build components, run the active learning loop."""
     configure_logging()
-    raw_cfg, cfg, config_paths, overrides = process_arguments(argv)
+    dropped_settings: list[str] = []
+    raw_cfg, cfg, config_paths, overrides = process_arguments(
+        argv, dropped_settings=dropped_settings
+    )
 
     from activelearning.active_learning import active_learning
     from activelearning.runtime import bind_runtime_context
@@ -184,6 +209,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         overrides=overrides,
         raw_cfg=raw_cfg,
         cfg=cfg,
+        dropped_settings=dropped_settings,
     )
     _warn_on_dirty_working_tree(run_metadata)
     _save_uncommitted_diff(run_metadata, cfg=cfg)
@@ -218,7 +244,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         # a vargrad one, and the GP's kernel, output scale and pinned mean are
         # invisible unless written out. This dump carries every field, default
         # or not, so a run in the table always says exactly what it ran.
-        logger.log_config({"effective": cfg.model_dump(mode="json")})
+        logger.log_config({"effective": run_metadata["effective_config"]})
+        # What the built model objects use beyond these -- library defaults and
+        # constants in the code -- follows as `resolved_<component>` once the
+        # loop has built them; see monitoring/resolved_settings.py.
         # Provenance too, which until now reached only run_manifest.json on
         # disk. A tracking-backend run that cannot say which commit, which
         # archive file and which encoder checkpoint produced it is not a record
@@ -231,6 +260,11 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "provenance": run_metadata["provenance"],
             }
         )
+        # The code itself, where it differs from the commit: the digest says two
+        # runs differ, and only the patch says how.
+        patch_path = run_metadata["provenance"].get("uncommitted_diff_path")
+        if patch_path is not None:
+            logger.log_file("provenance/code/uncommitted_patch", Path(patch_path))
 
     # Run active learning campaign
     dataset, total_cost, num_rounds = active_learning(
@@ -256,6 +290,7 @@ def _build_run_metadata(
     overrides: Sequence[str],
     raw_cfg: Any,
     cfg: Any = None,
+    dropped_settings: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Build compact reproducibility metadata from the CLI inputs."""
     resolved_config = OmegaConf.to_container(raw_cfg, resolve=True)
@@ -263,9 +298,7 @@ def _build_run_metadata(
         "config": resolved_config,
         # Every field including the defaults the raw config leaves out, so the
         # on-disk record identifies the run as completely as the W&B one.
-        "effective_config": (
-            None if cfg is None else cfg.model_dump(mode="json")
-        ),
+        "effective_config": None if cfg is None else _effective_config(cfg),
         "cli": {
             "command": _format_activelearning_command(config_paths, overrides),
             "config_files": [_display_path(path) for path in config_paths],
@@ -275,6 +308,8 @@ def _build_run_metadata(
             "git_commit_sha": _git_commit_sha(),
             # A SHA describes the code only if the tree matched it.
             **_git_working_tree_state(),
+            **_untracked_code_files(),
+            "settings_dropped_after_type_change": list(dropped_settings),
             "resolved_config_md5": _stable_md5(resolved_config),
             "input_files": _collect_input_files(config_paths, resolved_config),
             # A commit identifies the code; it does not identify what ran it.
@@ -288,6 +323,24 @@ def _build_run_metadata(
             "slurm": _slurm_record(),
         },
     }
+
+
+#: What ``effective.sampler.beta`` and ``log_score_floor`` read when the reward
+#: scale is re-derived each round. The validated config still holds their unused
+#: schema defaults (50 and none), which a run table would show as what ran. The
+#: values trained with are the round metrics
+#: ``sampler/s3gfn/reward/calibration/beta`` and ``.../log_score_floor``.
+_CALIBRATED_EACH_ROUND = "calibrated each round"
+
+
+def _effective_config(cfg: Any) -> dict[str, Any]:
+    """Return the validated config as the run records it, defaults included."""
+    effective = cfg.model_dump(mode="json")
+    sampler = effective.get("sampler")
+    if isinstance(sampler, dict) and sampler.get("reward_calibration"):
+        sampler["beta"] = _CALIBRATED_EACH_ROUND
+        sampler["log_score_floor"] = _CALIBRATED_EACH_ROUND
+    return effective
 
 
 #: Slurm environment variables worth recording. The job id is what links a run
@@ -321,6 +374,13 @@ _RECORDED_PACKAGES = (
     "transformers",
     "wandb",
     "matplotlib",
+    "huggingface_hub",
+    "pydantic",
+    "omegaconf",
+    # What turns a molecule into the features the surrogate sees.
+    "minimol",
+    "graphium",
+    "torch_geometric",
 )
 
 
@@ -398,14 +458,18 @@ def _warn_on_dirty_working_tree(run_metadata: dict[str, Any]) -> None:
 
 
 def _save_uncommitted_diff(run_metadata: dict[str, Any], *, cfg: Any) -> None:
-    """Write the working-tree patch beside the run's outputs, when it is dirty.
+    """Write the code that differs from the commit beside the run's outputs.
 
-    The digest in the provenance distinguishes two dirty runs; the patch itself
-    is what lets one be reconstructed. Nothing here is allowed to fail a run:
-    a run that cannot record its diff is worse off, not broken.
+    The patch holds the tracked changes and, as new files, the untracked code
+    and config files the provenance lists. The digest in the provenance
+    distinguishes two dirty runs; the patch itself is what lets one be
+    reconstructed, and :func:`main` uploads it to the tracking backend. Nothing
+    here is allowed to fail a run: a run that cannot record its diff is worse
+    off, not broken.
     """
     provenance = run_metadata.get("provenance", {})
-    if not provenance.get("dirty"):
+    untracked = provenance.get("untracked_files_in_patch") or []
+    if not provenance.get("dirty") and not untracked:
         return
     output_dir = getattr(getattr(cfg, "run_writer", None), "output_dir", None)
     if output_dir is None:
@@ -414,7 +478,11 @@ def _save_uncommitted_diff(run_metadata: dict[str, Any], *, cfg: Any) -> None:
             "saved. Only its md5 is recorded."
         )
         return
-    diff = _git_uncommitted_diff()
+    diff = (_git_uncommitted_diff() or "") if provenance.get("dirty") else ""
+    if untracked:
+        root = _git_root()
+        if root is not None:
+            diff += "".join(_git_new_file_diff(root, name) for name in untracked)
     if not diff:
         return
     try:
@@ -426,6 +494,96 @@ def _save_uncommitted_diff(run_metadata: dict[str, Any], *, cfg: Any) -> None:
         _module_logger.warning("Could not save the working-tree patch: %s", error)
         return
     run_metadata["provenance"]["uncommitted_diff_path"] = _display_path(patch_path)
+    run_metadata["provenance"]["uncommitted_patch_md5"] = _stable_text_md5(diff)
+
+
+#: Untracked files that can change what a run does, so their contents go into the
+#: saved patch: code and config under these directories or at the top level.
+_CODE_DIRECTORIES = ("src/", "config/", "scripts/", "jobs/")
+_CODE_SUFFIXES = (".py", ".yaml", ".yml", ".sh", ".toml")
+_MAX_PATCHED_FILE_BYTES = 1024 * 1024
+
+#: File names never copied into the patch, which is uploaded to the tracking
+#: backend. ``tokenizer.py`` and the like do not match.
+_SECRET_NAME = re.compile(
+    r"(^|[_.-])(secrets?|credentials?|passwords?|api_?keys?|tokens?)([_.-]|$)|\.env",
+    re.IGNORECASE,
+)
+
+
+def _git_root() -> Path | None:
+    """Return the repository's top directory, or ``None`` outside one."""
+    result = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return Path(result.stdout.strip())
+
+
+def _untracked_code_files() -> dict[str, list[str]]:
+    """Return the untracked files the patch will hold, and those it leaves out.
+
+    ``git status`` collapses an untracked directory to its name, so this lists
+    the files themselves. Ignored files are not listed.
+
+    Returns
+    -------
+    dict
+        ``untracked_files_in_patch`` and ``untracked_files_skipped``, the second
+        naming why each code file was left out.
+    """
+    included: list[str] = []
+    skipped: list[str] = []
+    record = {
+        "untracked_files_in_patch": included,
+        "untracked_files_skipped": skipped,
+    }
+    root = _git_root()
+    if root is None:
+        return record
+    result = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=root,
+    )
+    if result.returncode != 0:
+        return record
+    for name in sorted(filter(None, result.stdout.split("\0"))):
+        in_code_directory = "/" not in name or name.startswith(_CODE_DIRECTORIES)
+        if not in_code_directory or not name.endswith(_CODE_SUFFIXES):
+            continue
+        try:
+            size = (root / name).stat().st_size
+        except OSError:
+            skipped.append(f"{name} (unreadable)")
+            continue
+        if _SECRET_NAME.search(Path(name).name):
+            skipped.append(f"{name} (its name suggests a secret)")
+        elif size > _MAX_PATCHED_FILE_BYTES:
+            skipped.append(f"{name} (over {_MAX_PATCHED_FILE_BYTES} bytes)")
+        else:
+            included.append(name)
+    return record
+
+
+def _git_new_file_diff(root: Path, name: str) -> str:
+    """Return an untracked file as a patch that creates it."""
+    result = subprocess.run(
+        ["git", "diff", "--no-index", "--", "/dev/null", name],
+        check=False,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        cwd=root,
+    )
+    # With --no-index, 1 means the files differ, which is the expected result.
+    return result.stdout if result.returncode in (0, 1) else ""
 
 
 def _format_activelearning_command(
@@ -660,7 +818,13 @@ def _file_record(path: Path) -> dict[str, Any]:
     if path.is_dir():
         record["kind"] = "directory"
         record["md5"] = None
-        record["md5_skipped"] = "directory; recorded by path only"
+        code = _directory_code_digest(path)
+        record["md5_skipped"] = (
+            "directory; only its Python files are hashed"
+            if code
+            else "directory; recorded by path only"
+        )
+        record.update(code)
         return record
 
     record["bytes"] = stat.st_size
@@ -679,6 +843,50 @@ def _file_record(path: Path) -> dict[str, Any]:
         record["md5"] = None
         record["md5_skipped"] = f"could not read: {error.strerror or error}"
     return record
+
+
+#: Above this many Python files a directory is not treated as one package.
+_MAX_CODE_FILES = 500
+
+
+def _directory_code_digest(directory: Path) -> dict[str, Any]:
+    """Return one SHA-256 over a directory's Python files, if it holds any.
+
+    For a code package a config points at, such as the MiniMol encoder's, which
+    git ignores: its path alone does not say which version ran. Only ``.py``
+    files are read, so data beside them costs nothing.
+
+    Returns
+    -------
+    dict
+        ``code_sha256`` and ``code_files``; ``code_sha256_skipped`` with the
+        reason if it could not be computed; or empty with no Python files.
+    """
+    digest = hashlib.sha256()
+    files: list[Path] = []
+    try:
+        for candidate in directory.rglob("*.py"):
+            if "__pycache__" in candidate.parts:
+                continue
+            files.append(candidate)
+            if len(files) > _MAX_CODE_FILES:
+                return {
+                    "code_sha256": None,
+                    "code_sha256_skipped": f"over {_MAX_CODE_FILES} Python files",
+                }
+        for candidate in sorted(files):
+            digest.update(candidate.relative_to(directory).as_posix().encode())
+            digest.update(b"\0")
+            digest.update(candidate.read_bytes())
+            digest.update(b"\0")
+    except OSError as error:
+        return {
+            "code_sha256": None,
+            "code_sha256_skipped": f"could not read: {error.strerror or error}",
+        }
+    if not files:
+        return {}
+    return {"code_sha256": digest.hexdigest(), "code_files": len(files)}
 
 
 def _display_path(path: Path) -> str:

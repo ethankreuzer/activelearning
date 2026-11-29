@@ -56,6 +56,7 @@ from activelearning.sampler.s3gfn.logging import (
 )
 from activelearning.sampler.s3gfn.model import S3GFNModel, TrajectoryLoss
 from activelearning.sampler.s3gfn.replay_buffer import ReplayBuffer
+from activelearning.sampler.s3gfn.resolved_settings import describe_lifecycle
 from activelearning.sampler.s3gfn.synthesizability import SAScoreSynthesizability
 from activelearning.utils.types import Candidate, Observation
 
@@ -137,6 +138,15 @@ _LOG_SCORE_BETA_WARNING = 10.0
 # Training steps between rewrites of the per-step log, so a job killed during
 # training loses at most this many steps of it.
 _STEP_LOG_INTERVAL = 100
+
+# How the two replay minibatches are drawn: positives in proportion to reward,
+# with replacement; negatives uniformly, without.
+_POSITIVE_REPLAY_SAMPLING = {"reward_prioritized": True, "replace": True}
+_NEGATIVE_REPLAY_SAMPLING = {"reward_prioritized": False}
+
+# The RDKit rewrite applied to every generated molecule. Dropping isomeric
+# SMILES removes stereochemistry.
+_CANONICAL_SMILES_OPTIONS = {"canonical": True, "isomericSmiles": False}
 
 
 class S3GFNSampler(S3GFNLoggingMixin, Sampler):
@@ -514,6 +524,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         self._pretrained_model: S3GFNModel | None = None
         self._round_index = 0
         self._round_metrics = _RoundMetrics()
+        self._resolved_settings: dict[str, Any] = {}
         # Global gradient norm of the latest update, before clipping; None when
         # no update has run since it was last cleared.
         self._last_gradient_norm: float | None = None
@@ -596,6 +607,8 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         _logger.info("S3-GFN round %d: loading molecule dependencies.", round_number)
         molecule_chem, _, _ = require_rdkit()
         model = self._new_round_model()
+        if not self.n_train_steps:
+            self._report_settings(model=model)
         if self.n_train_steps:
             synthesizability = SAScoreSynthesizability(threshold=self.sa_threshold)
             positive_buffer, negative_buffer = self._create_replay_buffers(
@@ -679,6 +692,39 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         )
         self._round_index += 1
         return candidates
+
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return what the latest policy was built and trained with.
+
+        Returns
+        -------
+        dict[str, Any]
+            See :func:`~activelearning.sampler.s3gfn.resolved_settings.describe_lifecycle`.
+            Empty until :meth:`sample` has built a policy.
+        """
+        return self._resolved_settings
+
+    def _report_settings(self, *, model: S3GFNModel, **objects: Any) -> None:
+        """Describe this lifecycle's objects and tell the listener."""
+        try:
+            self._resolved_settings = describe_lifecycle(
+                self,
+                model=model,
+                positive_sampling=_POSITIVE_REPLAY_SAMPLING,
+                negative_sampling=_NEGATIVE_REPLAY_SAMPLING,
+                canonical_smiles_options=_CANONICAL_SMILES_OPTIONS,
+                **objects,
+            )
+        except Exception:
+            # A record must never cost the round it describes.
+            _logger.warning(
+                "Could not read the S3-GFN's resolved settings, so they are "
+                "missing from this run's record.",
+                exc_info=True,
+            )
+            return
+        if self.settings_listener is not None:
+            self.settings_listener()
 
     def _new_round_model(self) -> S3GFNModel:
         """Create a fresh policy from cached pretrained model components."""
@@ -913,6 +959,14 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         """Run the configured training steps and advance the scheduler."""
         optimizer = self._build_training_optimizer(model)
         scheduler = self._build_scheduler(optimizer)
+        # Everything training computes with exists now, hours before it ends.
+        self._report_settings(
+            model=model,
+            optimizer=optimizer,
+            positive_buffer=positive_buffer,
+            negative_buffer=negative_buffer,
+            synthesizability=synthesizability,
+        )
         progress_interval = max(1, self.n_train_steps // 10)
         _logger.info(
             "S3-GFN policy training started: %d step(s), batch_size=%d.",
@@ -1219,8 +1273,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             count=min(self.replay_batch_size, len(positive_buffer)),
             device=self.device,
             dtype=torch.float32,
-            reward_prioritized=True,
-            replace=True,
+            **_POSITIVE_REPLAY_SAMPLING,
         )
         negative_replay = None
         if (
@@ -1231,6 +1284,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
                 count=self.replay_batch_size,
                 device=self.device,
                 dtype=torch.float32,
+                **_NEGATIVE_REPLAY_SAMPLING,
             )
         loss = model.replay_loss(
             positive_input_ids=positive_replay.input_ids,
@@ -1837,9 +1891,7 @@ def _largest_fragment_smiles(molecule: Any, *, molecule_chem: Any) -> str | None
         if heavy_atoms == 0:
             continue
         try:
-            text = molecule_chem.MolToSmiles(
-                fragment, canonical=True, isomericSmiles=False
-            )
+            text = molecule_chem.MolToSmiles(fragment, **_CANONICAL_SMILES_OPTIONS)
         except (TypeError, ValueError, RuntimeError):
             continue
         if not text or "." in text:
@@ -1893,11 +1945,7 @@ def _canonicalize_with_reason(
     if molecule is None:
         return None, "parse_error"
     try:
-        canonical = molecule_chem.MolToSmiles(
-            molecule,
-            canonical=True,
-            isomericSmiles=False,
-        )
+        canonical = molecule_chem.MolToSmiles(molecule, **_CANONICAL_SMILES_OPTIONS)
     except (TypeError, ValueError, RuntimeError):
         return None, "parse_error"
     if not canonical:

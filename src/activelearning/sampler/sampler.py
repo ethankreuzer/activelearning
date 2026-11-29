@@ -14,6 +14,11 @@ class Sampler(ABC, ALRuntimeMixin):
     pool.
     """
 
+    #: Set by the active-learning loop. A sampler that builds its model inside
+    #: :meth:`sample` calls this once ``get_resolved_settings`` can describe it,
+    #: so the settings are recorded before the hours of training that follow.
+    settings_listener: Optional[Callable[[], None]] = None
+
     @abstractmethod
     def sample(
         self,

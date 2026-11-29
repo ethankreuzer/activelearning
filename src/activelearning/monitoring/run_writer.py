@@ -187,6 +187,27 @@ class RunWriter(ABC):
             The acquisition's JSON-serializable state. ``None`` writes nothing.
         """
 
+    def record_resolved_settings(
+        self,
+        *,
+        component: str,
+        round_index: int,
+        settings: Mapping[str, Any],
+    ) -> None:
+        """Persist the settings a component was built with, immediately.
+
+        A no-op by default, like :meth:`record_stage`.
+
+        Parameters
+        ----------
+        component : str
+            ``"surrogate"``, ``"acquisition"`` or ``"sampler"``.
+        round_index : int
+            The round the settings were first used in, or changed in.
+        settings : Mapping[str, Any]
+            JSON-serializable settings.
+        """
+
 
 class JSONLinesRunWriter(RunWriter):
     """Write durable run outputs as JSON, JSONL, CSV, and local figure artifacts.
@@ -355,18 +376,53 @@ class JSONLinesRunWriter(RunWriter):
             raise RuntimeError("Call start_run() before recording acquisition state.")
         if state is None:
             return
+        self._write_component_json(
+            "acquisition", round_index, "acquisition_state.json", state
+        )
+
+    def record_resolved_settings(
+        self,
+        *,
+        component: str,
+        round_index: int,
+        settings: Mapping[str, Any],
+    ) -> None:
+        """Write a component's settings, as built, for one round.
+
+        The file is
+        ``artifacts/<component>/general/round_NNNN/resolved_settings.json``,
+        replaced atomically.
+        """
+        if not self._started:
+            raise RuntimeError("Call start_run() before recording settings.")
+        self._write_component_json(
+            component,
+            round_index,
+            "resolved_settings.json",
+            {"settings": dict(settings)},
+        )
+
+    def _write_component_json(
+        self,
+        component: str,
+        round_index: int,
+        filename: str,
+        payload: Mapping[str, Any],
+    ) -> None:
+        """Atomically write one round's JSON file under a component."""
         path = (
             self.output_dir
             / "artifacts"
-            / "acquisition"
+            / component
             / "general"
             / f"round_{round_index:04d}"
-            / "acquisition_state.json"
+            / filename
         )
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"round_index": round_index, **state}
         temporary = path.with_name(f".{path.name}.tmp")
-        temporary.write_text(json.dumps(payload, sort_keys=True) + "\n")
+        temporary.write_text(
+            json.dumps({"round_index": round_index, **payload}, sort_keys=True) + "\n"
+        )
         os.replace(temporary, path)
 
     def _write_stage_observations(

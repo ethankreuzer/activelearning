@@ -17,7 +17,7 @@
 #
 #   sbatch jobs/single_fidelity_al_nibi.sh sf-10round-40ktrain-seed42 10 5000 subset \
 #     surrogate.training_subset.size=40000 \
-#     dataset.path=data/ampc_balanced_n40000_39999.csv
+#     dataset.initial_data.path=data/ampc_balanced_n40000_39999.csv
 #
 # A FEW OVERRIDES ARE GUARDED, because the training-set size is the one knob
 # whose mistakes cost a dead 48-hour job rather than an error:
@@ -32,7 +32,7 @@
 #   - Neither may exceed 40,000, the measured ceiling (see THE CEILING below).
 #     The config itself would accept 50,000 and the fit would die in a CUDA
 #     out-of-memory partway through a round.
-#   - `dataset.path` must exist, since a missing archive is only discovered
+#   - `dataset.initial_data.path` must exist, since a missing archive is only discovered
 #     after the venv, the imports and the feature store have loaded.
 #   - The whole `training_subset` node cannot be replaced this way: in `full`
 #     mode this script sets that node itself, and a second whole-node override
@@ -171,7 +171,7 @@ if [[ "${DATASET_MODE}" != "subset" && "${DATASET_MODE}" != "full" ]]; then
   exit 2
 fi
 
-# Before the override checks, because dataset.path is relative to the repo and
+# Before the override checks, because dataset.initial_data.path is relative to the repo and
 # sbatch starts the script in whatever directory it was submitted from.
 cd /home/ethankrz/activelearning
 
@@ -226,9 +226,9 @@ for override in ${EXTRA_OVERRIDES[@]+"${EXTRA_OVERRIDES[@]}"}; do
         exit 2
       fi
       ;;
-    dataset.path)
+    dataset.initial_data.path)
       if [[ ! -f "${override_value}" ]]; then
-        echo "dataset.path '${override_value}' is not a file, relative to $(pwd)." >&2
+        echo "dataset.initial_data.path '${override_value}' is not a file, relative to $(pwd)." >&2
         echo "A missing archive is otherwise only found after the venv, the" >&2
         echo "imports and the feature store have loaded." >&2
         exit 2

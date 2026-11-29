@@ -28,6 +28,10 @@ from pathlib import Path
 #: Fewer finite scores than this cannot support a 99th percentile worth trusting.
 MIN_SCORES = 10_000
 
+#: The two percentiles of the prior's log scores whose reward ratio is K.
+LOWER_REFERENCE_PERCENTILE = 50.0
+UPPER_REFERENCE_PERCENTILE = 99.0
+
 
 @dataclass(frozen=True)
 class RewardScale:
@@ -126,8 +130,8 @@ def derive_reward_scale(
             "stable 99th percentile."
         )
     values.sort()
-    median = percentile(values, 50.0)
-    p99 = percentile(values, 99.0)
+    median = percentile(values, LOWER_REFERENCE_PERCENTILE)
+    p99 = percentile(values, UPPER_REFERENCE_PERCENTILE)
     floor = percentile(values, floor_percentile)
     if not math.isfinite(median):
         raise ValueError(

@@ -38,7 +38,7 @@ export HF_HUB_OFFLINE=1
 # acquisition computed in log space but returned as plain information gain. The
 # overrides below make each requested setting explicit even though the base
 # config already carries some of them:
-#   - surrogate.variational_objective=PredictiveLogLikelihood
+#   - surrogate.training_params.variational_objective=PredictiveLogLikelihood
 #                                                   larger acquisitions than ELBO
 #   - acquisition.type=QLowerBoundMaxValueEntropy   single-fidelity GIBBON
 #   - acquisition.log_space=true                    underflow-safe computation
@@ -51,7 +51,7 @@ export HF_HUB_OFFLINE=1
 #   - budget 100000 / schedule 10000                10 active-learning rounds
 uv run --no-sync python scripts/run_with_sigterm_flush.py \
   config/ampc/s3gfn_minimol_ampc_variational_single_fidelity.yaml \
-  surrogate.variational_objective=PredictiveLogLikelihood \
+  surrogate.training_params.variational_objective=PredictiveLogLikelihood \
   acquisition.type=QLowerBoundMaxValueEntropy \
   acquisition.log_space=true \
   acquisition.log_output=false \

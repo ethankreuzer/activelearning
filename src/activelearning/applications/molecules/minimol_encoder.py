@@ -479,6 +479,16 @@ class MiniMolSmilesFixedEncoder(FixedEncoder):
             return None
         return Path(f"{self.feature_cache_path}.lock")
 
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return the checkpoint and fingerprint behind the features."""
+        identity = self._cache_encoder_identity()
+        del identity["encoder_class"]
+        for name in ("checkpoint_path", "package_path"):
+            if hasattr(self, name):
+                value = getattr(self, name)
+                identity[name] = None if value is None else str(value)
+        return super().get_resolved_settings() | identity
+
     def _cache_encoder_identity(self) -> dict[str, Any]:
         """Build identity metadata for validating persisted fingerprints."""
         package_versions = {

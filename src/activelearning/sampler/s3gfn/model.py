@@ -398,6 +398,32 @@ class S3GFNModel(nn.Module):
             raise ValueError("The tokenizer must return two-dimensional input_ids.")
         return input_ids.to(self.device)
 
+    def sampling_arguments(
+        self, *, count: int, max_length: int, temperature: float
+    ) -> dict[str, Any]:
+        """Return the arguments :meth:`generate` passes to the policy.
+
+        The policy's generation config supplies everything these leave unset,
+        including a ``top_k`` that the library defaults to 50.
+
+        Parameters
+        ----------
+        count : int
+            Number of sequences to sample.
+        max_length : int
+            Maximum sequence length, including special tokens.
+        temperature : float
+            Sampling temperature.
+        """
+        return {
+            "do_sample": True,
+            "max_length": max_length,
+            "num_return_sequences": count,
+            "temperature": temperature,
+            "pad_token_id": self.pad_token_id,
+            "eos_token_id": self.eos_token_id,
+        }
+
     @torch.no_grad()
     def generate(
         self,
@@ -447,12 +473,9 @@ class S3GFNModel(nn.Module):
             )
 
         generated_ids = self.policy.generate(
-            do_sample=True,
-            max_length=max_length,
-            num_return_sequences=count,
-            temperature=temperature,
-            pad_token_id=self.pad_token_id,
-            eos_token_id=self.eos_token_id,
+            **self.sampling_arguments(
+                count=count, max_length=max_length, temperature=temperature
+            ),
             **generation_kwargs,
         )
         # RTB updates require complete trajectories, so we exclude max-length truncations.

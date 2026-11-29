@@ -1,3 +1,4 @@
+import functools
 import logging
 import time
 from collections.abc import Sequence
@@ -22,6 +23,7 @@ from activelearning.monitoring.orchestration import (
 from activelearning.oracle.oracle import Oracle
 from activelearning.pool_filter import SAPoolFilter
 from activelearning.monitoring.profiling import profile_operation
+from activelearning.monitoring.resolved_settings import ResolvedSettingsRecorder
 from activelearning.monitoring.run_writer import RoundRecord, RunWriter
 from activelearning.runtime import (
     DEFAULT_RUNTIME_CONTEXT,
@@ -159,6 +161,9 @@ def active_learning(
     diagnostics_enabled = diagnostics_config.enabled and (
         logger is not None or run_writer is not None
     )
+    # What each model is built with beyond its config. Part of the run's
+    # identity, so it is recorded whether or not diagnostics are on.
+    resolved_settings = ResolvedSettingsRecorder(logger, run_writer)
 
     run_started = time.perf_counter()
 
@@ -226,6 +231,9 @@ def active_learning(
                 with profile_operation(profiling, "surrogate/fit"):
                     surrogate.fit(observations)
             profiling.update(surrogate.get_fit_profiling())
+            resolved_settings.record(
+                "surrogate", surrogate, round_index=num_rounds + 1
+            )
             # The fit is done: its hyperparameters, the training set it chose
             # and how long it took are safe from here on.
             record_finished_stage(
@@ -242,6 +250,9 @@ def active_learning(
             if surrogate.is_fitted():
                 with profile_operation(profiling, "acquisition/update"):
                     acquisition.update(surrogate, observations)
+                resolved_settings.record(
+                    "acquisition", acquisition, round_index=num_rounds + 1
+                )
                 # What the update drew at random (GIBBON's max values) is kept
                 # nowhere else, so it is saved now, before the hours that follow.
                 if run_writer is not None:
@@ -257,6 +268,14 @@ def active_learning(
                             exc_info=True,
                         )
 
+            # A sampler that builds its model inside sample() reports it from
+            # there, before training starts.
+            sampler.settings_listener = functools.partial(
+                resolved_settings.record,
+                "sampler",
+                sampler,
+                round_index=num_rounds + 1,
+            )
             # Let the sampler build its candidate pool from the current acquisition,
             # observations, and oracle cost model.
             with profile_operation(profiling, "sampler/sample"):

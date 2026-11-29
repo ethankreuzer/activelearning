@@ -333,9 +333,12 @@ def test_active_learning_accumulates_prequential_surrogate_metrics() -> None:
         dataset=ListDataset(),
         surrogate=DummyMeanSurrogate(),
         acquisition=DummyAcquisition(),
+        # The whole pool every round, so nothing is drawn at random. Drawing one
+        # of three could redraw an observed candidate, which the selector
+        # refuses, so the number of rounds depended on the global random state.
         sampler=PoolScoreSampler(
             candidate_pool=[Candidate(value, fidelity=0) for value in range(3)],
-            num_samples=1,
+            num_samples=3,
         ),
         selector=TopKAcquisitionSelector(num_samples=1),
         oracle=oracle,

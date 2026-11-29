@@ -338,8 +338,11 @@ class WandbLogger(Logger):
             _logger.warning("Not uploading %s: %s is not a file.", key, path)
             return
         name = key.replace("/", "-")
+        artifact_type = (
+            "provenance" if key.startswith("provenance/") else "round-samples"
+        )
         try:
-            artifact = self._wandb.Artifact(name=name, type="round-samples")
+            artifact = self._wandb.Artifact(name=name, type=artifact_type)
             artifact.add_file(str(path))
             self.run.log_artifact(artifact)
         except Exception:

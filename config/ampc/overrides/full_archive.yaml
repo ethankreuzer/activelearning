@@ -22,9 +22,10 @@
 # thirty hours into a run.
 #
 # Note the contrast with jobs/single_fidelity_al_memcheck.sh, which swaps the
-# oracle with a bare override and needs no such file. That works only because
-# ConstantOracleConfig leaves pydantic's extra="ignore" default in place and so
-# discards the Dock3Oracle keys the merge leaves behind. It is not a pattern to
-# copy here.
+# oracle with a bare override and needs no such file. That works because
+# ConstantOracleConfig, unlike FullArchive's, does not forbid extra keys: the
+# Dock3Oracle keys the merge leaves behind pass validation, and the startup check
+# (utils/unknown_settings.py) then removes them as leftovers of the replaced
+# type and lists them in the run's provenance.
 surrogate:
   training_subset: null

@@ -89,3 +89,10 @@ class FixedEncoder(ABC, ALRuntimeMixin):
         device: torch.device,
     ) -> Tensor:
         """Return a batched fixed representation for raw domain values."""
+
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return what identifies the features this encoder produces."""
+        return {
+            "class": f"{type(self).__module__}.{type(self).__qualname__}",
+            "feature_dim": self.feature_dim,
+        }

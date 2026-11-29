@@ -314,6 +314,9 @@ part. Loaded into a GIBBON built on the same restored GP (section 5), they give
 that round's GIBBON for any molecule. Runs before 2026-11-29 do not have the
 file, and their GIBBON values cannot be redrawn the same.
 
+`candidate_set`: how those values were sampled — `kind` (`full`, `capped` or
+`fallback`), `support_size`, `sampled_size` and `fallback_error`.
+
 A failed write only warns (`could not save the acquisition state`).
 
 ### 2.9 `stage_history.jsonl` and `round_history.jsonl`
@@ -341,7 +344,8 @@ round's metrics, diagnostics and artifact paths.
 - `provenance.environment` — Python version, platform, hostname, interpreter
   path, `torch.version.cuda`, CUDA availability, GPU model names, and the
   versions of torch, gpytorch, botorch, numpy, scipy, pandas, rdkit,
-  transformers, wandb and matplotlib. A commit identifies the code; it does not
+  transformers, wandb, matplotlib, huggingface_hub, pydantic, omegaconf,
+  minimol, graphium and torch_geometric. A commit identifies the code; it does not
   identify what ran it, and across a multi-month study the cluster's modules
   move underneath a fixed SHA
 - `provenance.slurm` — `SLURM_JOB_ID`, array job/task ids, job name, account,
@@ -354,23 +358,53 @@ Both new blocks are best-effort: a package that is not installed records
 `None`, and a failed probe records `None` rather than raising. Provenance must
 never be the reason a run does not start.
 
-A dirty tree also leaves `uncommitted.patch` in the run directory.
+A dirty tree or untracked code also leaves `uncommitted.patch` in the run
+directory (see section 3 for what it holds).
 
 ---
 
 ## 3. W&B
 
-Three config payloads, deliberately separate:
+Config payloads, deliberately separate:
 
 | Namespace | What it is |
 |---|---|
 | (root) | The raw YAML plus CLI overrides, resolved. **Only what was explicitly set** |
 | `effective.*` | The validated Pydantic dump, **every field including defaults** |
+| `resolved_surrogate.*`, `resolved_acquisition.*`, `resolved_sampler.*` | What the **built objects** compute with beyond the config |
 | `cli.*`, `provenance.*` | As in the manifest |
 
-Use `effective.*` to ask what a run ran. The raw config is silent on anything
-left to a default — with `sampler.loss` unset you cannot tell a VarGrad run
-from another, and the GP's kernel, outputscale and pinned mean are invisible.
+To ask what a run ran, read `effective.*` and `resolved_*` together. The raw
+config is silent on anything left to a default.
+
+- **`effective.sampler.beta` and `log_score_floor`** read
+  `calibrated each round` when `reward_calibration` is set. K is
+  `effective.sampler.reward_calibration.k`. Each round's beta and floor are the
+  metrics `sampler/s3gfn/reward/calibration/beta` and `.../log_score_floor`.
+- **`resolved_*`** holds library defaults and constants in the code: checkpoint
+  and tokenizer revisions, the full generation config (including `top_k=50`),
+  optimizer groups, replay buffers, calibration percentiles, kernel, priors,
+  bounds, starting values, L-BFGS-B stopping rules, the numerical settings for
+  fitting and for prediction (they differ), and the encoder's checkpoint hash.
+  Each appears when the object is first built. A later change adds
+  `resolved_<component>_changed_round_NNNN` with the sections that changed. The
+  run folder gets the same in
+  `artifacts/<component>/general/round_NNNN/resolved_settings.json`. Only the
+  S3-GFN sampler, the fixed-feature GPs and the max-value entropy acquisitions
+  (GIBBON, MES) describe themselves.
+- **GIBBON's candidate set**, each round: `acquisition/candidate_set/support_size`
+  (rows passed in), `sampled_size` (rows the max values are sampled over;
+  BoTorch appends the GP's training inputs), `capped`, `fallback_used`. The
+  fallback's error is in `acquisition_state.json`.
+- **The code:** `provenance.git_commit_sha`, plus the artifact
+  `provenance-code-uncommitted_patch` when the code differs from that commit.
+  It holds tracked changes and untracked code and config files under `src/`,
+  `config/`, `scripts/`, `jobs/` and the top level (`.py .yaml .yml .sh .toml`,
+  up to 1 MB; names suggesting a secret are skipped). `provenance` lists what
+  was included and skipped. Git-ignored code directories, such as the MiniMol
+  package, get a `code_sha256` in `provenance.input_files`.
+- An **offline** run (the Nibi AL job) reaches wandb.ai only after
+  `wandb sync`.
 
 Metrics are buffered per round and committed with `commit=True` at
 `log_step(round)`; without that a round would only appear after the next one
@@ -628,76 +662,32 @@ A whole batch is also dropped, deliberately, when its SMILES count disagrees
 with its reward count (§2.4), but that is a guard against misalignment and
 should never fire.
 
-### 6.13 A misspelled dataset override is silently ignored — OPEN, fix due 2026-11-07
+### 6.13 A misspelled setting was silently ignored — FIXED 2026-11-29
 
-**`dataset.path=` does nothing.** The loader reads
-`dataset.initial_data.path`. An override on the wrong key is absorbed without
-a warning, the run starts on whatever the YAML named, and the dead key is
-still echoed into the logged config and `run_manifest.json` — so the run
-*looks* correct on inspection. This is the one provenance failure the manifest
-does not protect you from: everything recorded is accurate, but it records a
-key nobody read.
+**`dataset.path=` did nothing.** The loader reads `dataset.initial_data.path`,
+and pydantic's default `extra="ignore"` swallowed the dead key, which was still
+echoed into the logged config and `run_manifest.json`. **Job 26236119** was
+submitted as the 40,000-row training arm this way and ran 6 h 59 m on the
+25,000-row set before being cancelled (corrected resubmit: **job 26276912**).
+For any run from before the fix, check `profiling/surrogate/archive_size` on
+round 1 against the dataset you meant to start from.
 
-Cost, measured: **job 26236119** was submitted as the 40,000-row training arm
-with `dataset.path=data/ampc_balanced_n40000_39999.csv` and ran 6 h 59 m on the
-25,000-row set before being cancelled. `profiling/surrogate/archive_size` read
-25000 at round 1. Worse, the paired `surrogate.training_subset.size=40000` then
-exceeded the archive, so StratifiedFPS selected everything
-(`archive_fraction=1.000`, `subset_size=29888`) and the arm was a full-archive
-duplicate of job 26236107, not a 40k-subset arm at all. Corrected resubmit:
-**job 26276912**.
+**Now** any setting that nothing reads stops the run at startup and is named
+(`utils/unknown_settings.py`). The check compares the merged config with the
+validated model, so it covers every section. Two things are allowed:
 
-**Detection.** Check `profiling/surrogate/archive_size` on round 1 against the
-dataset you meant to start from. It is the cheapest signal that an override
-landed, and the only one that would have caught this within minutes.
+- a helper that another value interpolates, such as `run_name`;
+- keys left behind when an override changes a section's `type`, as in
+  `oracle={type: ConstantOracle, ...}`. They are removed from the logged config
+  and listed in `provenance.settings_dropped_after_type_change`.
 
-Three things are wrong, in increasing order of leverage:
+Free-form mappings such as `surrogate.fit_kwargs` are not checked inside. What
+was passed in them is in `resolved_surrogate.fit`.
 
-1. `jobs/single_fidelity_al_nibi.sh:20` — the header's worked example, the one
-   written to be copied, uses `dataset.path=`. Line 35 repeats it in the
-   guard's rationale, and line 174 in a comment.
-2. `jobs/single_fidelity_al_nibi.sh:229` — the guard's `case` arm matches the
-   literal `dataset.path`, so it is backwards both ways. It fires on the dead
-   key, confirming a file exists that will then be ignored; and it does **not**
-   fire on `dataset.initial_data.path`, so the correct spelling has no
-   existence check at all. A typo'd filename on the working key still dies
-   late, after the venv, the imports and the feature store have loaded —
-   exactly what the guard was written to prevent.
-3. `src/activelearning/dataset/config.py:173` — `ListDatasetConfig(BaseModel)`
-   sets no `model_config`, so pydantic's default `extra="ignore"` swallows the
-   unknown key. **This is the root cause.** `extra="forbid"` appears in 10
-   other places in `src/` (`oracle/config.py` ×3, `surrogate/encoder_config.py`
-   ×2, `surrogate/training_subset.py` ×2, `monitoring/held_out.py`) — the
-   dataset config is the inconsistency, not the rule. The same treatment is
-   worth extending to `CSVInitialDataConfig`, which would catch typos *inside*
-   `initial_data`.
-
-Adding `extra="forbid"` would have failed the submit in seconds with a named
-error. The two script fixes only patch the one key people happen to typo; this
-one closes the class.
-
-**Why it is not fixed yet.** Deferred deliberately on 2026-11-06 with three
-arms running (jobs 26236107, 26236114, 26236117) and one queued (26276912).
-Notes for whoever picks it up:
-
-- The running jobs are **not** at risk from a `src/` edit. The install is
-  editable, so source is read live, but all three imported their modules at
-  startup and nothing re-imports: docking is `ThreadPoolExecutor` (threads,
-  same process, `dock3_oracle.py:859`) plus external DOCK3/`ligbuild`
-  subprocesses that do not import the package. The hazard to respect is a
-  module imported *lazily* in a late stage, such as end-of-run plotting.
-- A **queued** job does pick up `src/` changes, because it loads source when it
-  starts. It does **not** pick up script changes: Slurm snapshots the batch
-  script at submission (`scontrol write batch_script <id> -` reads that copy,
-  not the file on disk).
-- So the script fixes are safe at any time; the `extra="forbid"` change should
-  land either before 26276912 starts or after, not during, and wants the full
-  config chain validated first — the risk is a dormant extra key elsewhere
-  turning a silent drop into a startup failure. The chain checked so far
-  (`config/ampc/subset_fixed_gp.yaml`, `config/ampc/overrides/full_archive.yaml`)
-  sets only declared fields.
-- Committing before a queued job starts keeps its `provenance.dirty` false,
-  matching the arms it is compared against (all `8a48ddb`, clean).
+The check also found `surrogate.variational_objective` in
+`job_sf_qlbmes_10rounds.sh`, which nothing read; the key is
+`surrogate.training_params.variational_objective`. Its base config already set
+the same value.
 
 ---
 

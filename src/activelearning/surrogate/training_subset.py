@@ -96,6 +96,23 @@ class TrainingSubset:
 class TrainingSubsetSelector(ABC):
     """Pick the rows of the archive a surrogate fits on."""
 
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return the selector's class and the values it selects with.
+
+        These include the defaults filled in for what the config leaves out.
+        What a selector derives from the archive is not a setting; its arrays
+        and diagnostics are left out.
+        """
+        settings: dict[str, Any] = {"class": type(self).__qualname__}
+        for name, value in vars(self).items():
+            if name in ("_band_edges", "_latest_band_edges", "last_diagnostics"):
+                continue
+            if value is None or isinstance(value, (bool, int, float, str, tuple)):
+                settings[name.lstrip("_")] = (
+                    list(value) if isinstance(value, tuple) else value
+                )
+        return settings
+
     @abstractmethod
     def select(
         self,
