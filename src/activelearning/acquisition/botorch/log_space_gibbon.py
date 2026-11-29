@@ -27,6 +27,7 @@ Only ``q = 1`` (no ``X_pending``) is supported.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import torch
 from botorch.acquisition.max_value_entropy_search import (
@@ -185,6 +186,44 @@ def _log_output_compute_information_gain(
     gamma, log_rho2 = _gamma_and_log_rho2(self, X, mean_M, variance_M, covar_mM)
     log_acq = log_information_gain(gamma, log_rho2)
     return logmeanexp(log_acq, dim=1).unsqueeze(0)
+
+
+def information_gain_keeping_log(
+    log_gains: list[Tensor],
+) -> Callable[..., Tensor]:
+    """Build a log-space information gain that also keeps its true logarithm.
+
+    The returned function can replace ``_compute_information_gain``. It returns
+    the same value as :func:`_log_space_compute_information_gain` and appends
+    the log information gain of the same candidates to ``log_gains``. Both come
+    from one ``gamma`` and ``rho2``, so the log costs no second posterior
+    evaluation, and it stays finite where the value underflows.
+
+    Parameters
+    ----------
+    log_gains : list[Tensor]
+        Receives one tensor of log gains per call, in candidate order.
+
+    Returns
+    -------
+    Callable
+        A replacement ``_compute_information_gain`` method.
+    """
+
+    def compute(
+        self: qLowerBoundMaxValueEntropy,
+        X: Tensor,
+        mean_M: Tensor,
+        variance_M: Tensor,
+        covar_mM: Tensor,
+    ) -> Tensor:
+        gamma, log_rho2 = _gamma_and_log_rho2(self, X, mean_M, variance_M, covar_mM)
+        log_gains.append(
+            logmeanexp(log_information_gain(gamma, log_rho2), dim=1).detach()
+        )
+        return log_space_information_gain(gamma, log_rho2).mean(dim=1).unsqueeze(0)
+
+    return compute
 
 
 class LogSpaceQLowerBoundMaxValueEntropy(

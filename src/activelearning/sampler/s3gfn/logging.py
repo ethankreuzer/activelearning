@@ -7,6 +7,7 @@ import gzip
 import json
 import logging
 import math
+import os
 import random
 import statistics
 from dataclasses import dataclass, field
@@ -111,6 +112,16 @@ class _RoundMetrics:
     training_sample_smiles: list[str] = field(default_factory=list)
     training_sample_rewards: list[float] = field(default_factory=list)
     training_sample_acqs: list[float] = field(default_factory=list)
+    # The unclipped log acquisition, per molecule and summarised per step
+    # (against reward_steps). Recorded only when the sampler supplies it; the
+    # data files then hold these in place of the clipped reward and the raw
+    # acquisition. `log_score_column` names them: log_gibbon under GIBBON.
+    log_score_column: str = "log_acquisition"
+    training_sample_log_scores: list[float] = field(default_factory=list)
+    log_score_means: list[float] = field(default_factory=list)
+    log_score_maxes: list[float] = field(default_factory=list)
+    log_score_mins: list[float] = field(default_factory=list)
+    log_score_medians: list[float] = field(default_factory=list)
 
     def record_training_step(
         self,
@@ -133,6 +144,8 @@ class _RoundMetrics:
         online_gradient_norm: float | None = None,
         replay_gradient_norm: float | None = None,
         gradient_clip_norm: float | None = None,
+        log_scores: Sequence[float] | None = None,
+        log_score_column: str = "log_acquisition",
     ) -> None:
         """Record one training step and its generated-batch statistics.
 
@@ -176,7 +189,25 @@ class _RoundMetrics:
             where that update did not run.
         gradient_clip_norm : float, optional
             The clipping threshold, drawn as a reference line.
+        log_scores : Sequence[float], optional
+            The unclipped log acquisition of the same molecules as
+            ``raw_reward_scores``. When given, the two training data files
+            record it in place of the clipped reward and raw acquisition.
+        log_score_column : str, optional
+            Name of those columns, ``"log_gibbon"`` under GIBBON.
+
+        Raises
+        ------
+        ValueError
+            If ``log_scores`` does not align with ``raw_reward_scores``.
         """
+        reward_values = [float(value) for value in raw_reward_scores]
+        log_values: list[float] | None = None
+        if log_scores is not None:
+            log_values = [float(value) for value in log_scores]
+            if len(log_values) != len(reward_values):
+                raise ValueError("log_scores must align with raw_reward_scores.")
+            self.log_score_column = log_score_column
         self.generated_counts.append(generated_count)
         self.valid_counts.append(valid_count)
         self.synthesizable_counts.append(synthesizable_count)
@@ -184,7 +215,6 @@ class _RoundMetrics:
         # The counters above are appended every step, so their length is the step
         # number that the conditional series below must be plotted against.
         step_number = len(self.generated_counts)
-        reward_values = [float(value) for value in raw_reward_scores]
         self.raw_reward_scores.extend(reward_values)
         # Aligned with reward_values by construction: both come from the same
         # prepared batch. Recorded only when all three line up, because a
@@ -198,8 +228,15 @@ class _RoundMetrics:
             self.training_sample_smiles.extend(str(value) for value in smiles)
             self.training_sample_rewards.extend(reward_values)
             self.training_sample_acqs.extend(acq_values)
+            if log_values is not None:
+                self.training_sample_log_scores.extend(log_values)
         if reward_values:
             self.reward_steps.append(step_number)
+            if log_values is not None:
+                self.log_score_means.append(_mean(log_values))
+                self.log_score_maxes.append(max(log_values))
+                self.log_score_mins.append(min(log_values))
+                self.log_score_medians.append(_median(log_values))
             self.raw_reward_means.append(_mean(reward_values))
             self.raw_reward_maxes.append(max(reward_values))
             self.raw_reward_mins.append(min(reward_values))
@@ -426,14 +463,18 @@ class S3GFNLoggingMixin:
             # No `generation/duplicate_rate`: it was the same quantity as
             # `generation/reject_rate/duplicate` below, over the same
             # denominator, and the two counters are incremented on adjacent
-            # lines of one branch. Unlike that key, this one was emitted even at
-            # zero, so a round that drops no duplicate now leaves a gap in the
-            # series rather than a zero.
+            # lines of one branch.
             # Split the single invalid_rate into the reasons behind it. Each
             # phase is normalised by its own denominator: training generates
             # `generated_total` strings, final sampling makes
             # `generation_attempts`.
-            for key, count in sorted(round_metrics.reject_counts.items()):
+            reject_counts = dict(round_metrics.reject_counts)
+            if generation_attempts:
+                # A pool with no duplicate reports 0 rather than leaving a gap
+                # that reads the same as never recorded. Not before final
+                # generation, where there is no pool to report on.
+                reject_counts.setdefault("generation/duplicate", 0)
+            for key, count in sorted(reject_counts.items()):
                 phase, _, reason = key.partition("/")
                 denominator = (
                     generated_total if phase == "train" else generation_attempts
@@ -1421,13 +1462,16 @@ def write_training_samples_log(
         Training step that generated the molecule, 1-based.
     ``smiles``
         The molecule, as the sampler canonicalized it.
+    ``log_gibbon``
+        When the sampler recorded log scores (the ``power`` reward), the
+        unclipped log acquisition, named after ``log_score_column``. It is not
+        clipped at ``log_score_floor`` or multiplied by beta; the loss used
+        ``max(log_gibbon, log_score_floor)``. These two columns are then absent.
     ``reward_input_score``
-        The post-transform score the loss multiplied by beta -- under ``power``
-        that is ``max(log(acq), log_score_floor)``, the same scale as
-        ``sampler/s3gfn/reward/trajectory``. ``scored_samples.csv`` holds the
-        unfloored ``log(acq)`` as ``log_gibbon``.
+        Otherwise, the post-transform score the loss multiplied by beta.
     ``acquisition_score``
-        The raw acquisition value, or empty where the step reported none.
+        Otherwise, the raw acquisition value, or empty where the step reported
+        none.
 
     Parameters
     ----------
@@ -1451,18 +1495,27 @@ def write_training_samples_log(
     if resolved.suffix != ".gz":
         resolved = resolved.with_name(resolved.name + ".gz")
     resolved.parent.mkdir(parents=True, exist_ok=True)
+    if metrics.training_sample_log_scores:
+        header = (metrics.log_score_column,)
+        scores = [metrics.training_sample_log_scores]
+    else:
+        header = ("reward_input_score", "acquisition_score")
+        scores = [
+            metrics.training_sample_rewards,
+            [
+                "" if math.isnan(value) else value
+                for value in metrics.training_sample_acqs
+            ],
+        ]
     with gzip.open(resolved, "wt", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(("step", "smiles", "reward_input_score", "acquisition_score"))
+        writer.writerow(("step", "smiles", *header))
         writer.writerows(
             zip(
                 metrics.training_sample_steps,
                 metrics.training_sample_smiles,
-                metrics.training_sample_rewards,
-                (
-                    "" if math.isnan(value) else value
-                    for value in metrics.training_sample_acqs
-                ),
+                *scores,
+                strict=True,
             )
         )
     _logger.info(
@@ -1494,6 +1547,10 @@ _TRAINING_STEP_SERIES: tuple[tuple[str, str, str | None], ...] = (
     ("reward_max", "raw_reward_maxes", "reward_steps"),
     ("reward_min", "raw_reward_mins", "reward_steps"),
     ("reward_median", "raw_reward_medians", "reward_steps"),
+    ("{log}_mean", "log_score_means", "reward_steps"),
+    ("{log}_max", "log_score_maxes", "reward_steps"),
+    ("{log}_min", "log_score_mins", "reward_steps"),
+    ("{log}_median", "log_score_medians", "reward_steps"),
     ("reward_ratio_max", "reward_ratio_maxes", "reward_steps"),
     ("reward_ratio_median", "reward_ratio_medians", "reward_steps"),
     ("reward_ratio_min", "reward_ratio_mins", "reward_steps"),
@@ -1509,12 +1566,28 @@ _TRAINING_STEP_SERIES: tuple[tuple[str, str, str | None], ...] = (
     ("replay_gradient_norm", "replay_gradient_norms", "replay_gradient_norm_steps"),
 )
 
+#: Series the step file leaves out when it has the unclipped log scores: the
+#: clipped reward and the raw acquisition summaries. They stay in memory, since
+#: the figures and round metrics are drawn from them.
+_REPLACED_BY_LOG_SCORES = frozenset(
+    {
+        "raw_reward_means",
+        "raw_reward_maxes",
+        "raw_reward_mins",
+        "raw_reward_medians",
+        "acq_maxes",
+        "acq_medians",
+        "acq_mins",
+    }
+)
+
 
 def write_training_steps_log(
     metrics: _RoundMetrics,
     path: str,
     *,
     round_index: int,
+    log_level: int = logging.INFO,
 ) -> str | None:
     """Write the round's per-step training series as one CSV.
 
@@ -1528,8 +1601,16 @@ def write_training_steps_log(
     step numbers rather than by position, so a step that produced no valid
     molecules leaves a gap instead of shifting the rest of the curve.
 
-    About 5,000 rows and 26 columns a round -- a few hundred kilobytes, so this
-    one is left uncompressed and stays greppable.
+    About 5,000 rows a round -- a megabyte or two, so this one is left
+    uncompressed and stays greppable.
+
+    When the round recorded log scores (the ``power`` reward), the
+    ``{log_score_column}_mean/max/min/median`` columns summarise each batch's
+    unclipped log acquisition, and replace the ``reward_*`` summaries of the
+    clipped reward and the ``acq_*`` summaries of the raw acquisition.
+
+    The sampler also calls this during training. The file is replaced
+    atomically, so a job killed mid-write keeps the previous complete one.
 
     Parameters
     ----------
@@ -1540,6 +1621,8 @@ def write_training_steps_log(
         index.
     round_index : int
         Round the series came from.
+    log_level : int, optional
+        Level of the "wrote" log line.
 
     Returns
     -------
@@ -1553,35 +1636,91 @@ def write_training_steps_log(
     by_step: list[dict[int, Any]] = []
     for column, series_attr, step_attr in _TRAINING_STEP_SERIES:
         series = getattr(metrics, series_attr, None)
-        if not series:
+        if not series or (
+            metrics.log_score_medians and series_attr in _REPLACED_BY_LOG_SCORES
+        ):
             continue
         if step_attr is None:
             placed = {index + 1: value for index, value in enumerate(series)}
         else:
             steps = getattr(metrics, step_attr, None) or []
             placed = dict(zip(steps, series))
-        columns.append(column)
+        columns.append(column.format(log=metrics.log_score_column))
         by_step.append(placed)
 
     resolved = Path(path.replace("{round}", f"{round_index:04d}"))
     resolved.parent.mkdir(parents=True, exist_ok=True)
-    with resolved.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(("step", *columns))
-        for step in range(1, total_steps + 1):
-            writer.writerow(
-                (
-                    step,
-                    *(
-                        "" if (value := placed.get(step)) is None else value
-                        for placed in by_step
-                    ),
+    temporary = resolved.with_name(f".{resolved.name}.tmp")
+    try:
+        with temporary.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(("step", *columns))
+            for step in range(1, total_steps + 1):
+                writer.writerow(
+                    (
+                        step,
+                        *(
+                            "" if (value := placed.get(step)) is None else value
+                            for placed in by_step
+                        ),
+                    )
                 )
-            )
-    _logger.info(
+        os.replace(temporary, resolved)
+    finally:
+        temporary.unlink(missing_ok=True)
+    _logger.log(
+        log_level,
         "Wrote %d training step(s) across %d series to %s.",
         total_steps,
         len(columns),
         resolved,
     )
+    return str(resolved)
+
+
+def write_prior_score_log(
+    smiles: Sequence[str],
+    log_scores: Sequence[float],
+    path: str,
+    *,
+    round_index: int,
+    column: str,
+) -> str:
+    """Write the prior sample's log scores for one round, gzipped.
+
+    The distribution the round's ``beta`` and log-score floor were derived
+    from. It cannot be recomputed after the run, because the acquisition's
+    sampled max values are not saved.
+
+    Parameters
+    ----------
+    smiles : Sequence[str]
+        The prior molecules, in the order they were scored.
+    log_scores : Sequence[float]
+        Their unclipped log acquisition, in the same order.
+    path : str
+        Destination path, with ``{round}`` replaced by the zero-padded round
+        index.
+    round_index : int
+        Round the scores belong to.
+    column : str
+        Name of the score column, ``"log_gibbon"`` under GIBBON.
+
+    Returns
+    -------
+    str
+        The path written.
+    """
+    resolved = Path(path.replace("{round}", f"{round_index:04d}"))
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    temporary = resolved.with_name(f".{resolved.name}.tmp")
+    try:
+        with gzip.open(temporary, "wt", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(("smiles", column))
+            writer.writerows(zip(smiles, log_scores, strict=True))
+        os.replace(temporary, resolved)
+    finally:
+        temporary.unlink(missing_ok=True)
+    _logger.info("Wrote %d prior score(s) to %s.", len(log_scores), resolved)
     return str(resolved)

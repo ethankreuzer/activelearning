@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import gzip
 import json
 import math
 from types import SimpleNamespace
@@ -211,6 +213,53 @@ def test_the_cost_weighting_used_in_training_is_used_to_calibrate(calibrated):
     sampler.sample(acquisition=acquisition, cost_fn=lambda cands: [2.0] * len(cands))
 
     assert acquisition.cost_weighting_seen[0] is not None
+
+
+def test_the_prior_scores_are_on_disk_before_training(calibrated, tmp_path):
+    """The saved distribution reproduces the beta and floor trained with."""
+    factory, _, seen = calibrated
+    sampler = factory(
+        prior_score_log_path=str(tmp_path / "round_{round}" / "prior.csv.gz")
+    )
+    train = sampler._train_round
+    on_disk_at_training = []
+
+    def checked_train(**kwargs):
+        round_dir = tmp_path / f"round_{len(seen) + 1:04d}"
+        on_disk_at_training.append((round_dir / "prior.csv.gz").is_file())
+        train(**kwargs)
+
+    sampler._train_round = checked_train
+
+    sampler.sample(acquisition=RampAcquisition(width=50.0))
+    sampler.sample(acquisition=RampAcquisition(width=60.0))
+
+    assert on_disk_at_training == [True, True]
+    for round_number, trained in enumerate(seen, start=1):
+        path = tmp_path / f"round_{round_number:04d}" / "prior.csv.gz"
+        with gzip.open(path, "rt", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        assert list(rows[0]) == ["smiles", "log_acquisition"]
+        assert [row["smiles"] for row in rows] == [f"C{i}" for i in range(N_PRIOR)]
+        scale = derive_reward_scale(
+            [float(row["log_acquisition"]) for row in rows], K
+        )
+        assert scale.beta == pytest.approx(trained["beta"])
+        assert scale.floor == pytest.approx(trained["floor"])
+
+
+def test_the_prior_scores_survive_a_failed_calibration(calibrated, tmp_path):
+    """A prior that cannot be calibrated on is the one worth looking at."""
+    factory, _, _ = calibrated
+    sampler = factory(prior_score_log_path=str(tmp_path / "prior_{round}.csv.gz"))
+
+    class Flat(RampAcquisition):
+        def score(self, candidates, cost_weighting=None):
+            return [0.5] * len(candidates)
+
+    with pytest.raises(ValueError, match="does not rank"):
+        sampler.sample(acquisition=Flat())
+    assert (tmp_path / "prior_0001.csv.gz").is_file()
 
 
 def test_an_unfitted_acquisition_fails_before_any_training(calibrated):

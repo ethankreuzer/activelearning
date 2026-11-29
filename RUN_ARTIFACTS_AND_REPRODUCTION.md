@@ -27,6 +27,7 @@ outputs/ampc/single_fidelity_al/<run_name>/
 ├── run_description.txt            the W&B notes the job script generated
 ├── generated_pool_round_NNNN.csv  the 100k pool, SMILES only
 ├── rejects_round_NNNN.csv         reservoir sample of rejected generations
+├── generation_summary_round_NNNN.json  the round's generation and training counts
 ├── training_samples_round_NNNN.csv.gz  every molecule TRAINED on (see 6.12)
 ├── training_steps_round_NNNN.csv       the per-step training series, as data
 ├── training_subsets/
@@ -151,7 +152,21 @@ later dies in docking still leaves its pool. For analysis it is **redundant** �
 ### 2.3 `rejects_round_NNNN.csv`
 
 A reservoir sample of generations thrown away (disconnected, parse error,
-unterminated). Rates are in `sampler/s3gfn/generation/reject_rate/*`.
+unterminated). Rates are in `sampler/s3gfn/generation/reject_rate/*`. A reason
+that never happened has no entry, except final generation's `duplicate`, which
+reads 0 in runs from 2026-11-29; in earlier runs a missing entry means 0.
+
+### 2.3b `generation_summary_round_NNNN.json`
+
+The round's counts in one small file: `generation` (attempts, accepted count,
+yield, invalid rate, duplicate rate, reject counts and rates), `train` (validity,
+synthesizability and uniqueness totals) and, with `reward_calibration`, the
+`beta` and floor trained with. `duplicate_rate` is there even when it is 0.
+
+It is written even when final generation fails, which is when
+`round_history.jsonl` has nothing for the round. It is **not** written when
+training fails. `subset_fixed_gp.yaml` turns it on from 2026-11-29; earlier
+active-learning runs do not have it.
 
 ### 2.4 `training_samples_round_NNNN.csv.gz`
 
@@ -161,12 +176,15 @@ training, from that round's final policy, while this is what the policy
 explored *while learning*. The policy is never checkpointed, so nothing can
 reproduce this after the run ends.
 
+> **Layout changed on 2026-11-29.** Earlier runs have `reward_input_score`
+> (clipped at the floor) and `acquisition_score` (raw value) instead of
+> `log_gibbon`.
+
 | Column | Meaning |
 |---|---|
 | `step` | Training step that generated it, 1-based |
 | `smiles` | The molecule, as the sampler canonicalized it |
-| `reward_input_score` | The post-transform score the loss multiplied by beta — same scale as `reward_input_score` in `scored_samples.csv` and as `sampler/s3gfn/reward/trajectory` |
-| `acquisition_score` | Raw acquisition value, empty where the step reported none |
+| `log_gibbon` | **Unclipped** log GIBBON, computed without exponentiating first. The loss used `beta * max(log_gibbon, log_score_floor)`. Written under the `power` reward; other reward shapes keep the two older columns. Named `log_acquisition` for other acquisitions. With a cost other than 1 the reward also subtracts `log(cost)`, which this column does not |
 
 Roughly 296,000 rows a round — **not** 320,000. The file holds the molecules
 the policy was actually trained on, which is the post-filter batch, so the row
@@ -191,13 +209,28 @@ checkpointed they could not be regenerated either.
 
 One row per training step, 1-based. Columns: `generated`, `valid`,
 `synthesizable`, `unique`, `online_loss`, `replay_loss`, `auxiliary_loss`,
-`log_z`, `step_duration_s`, `reward_mean/max/min/median`,
+`log_z`, `step_duration_s`, `log_gibbon_mean/max/min/median`,
 `reward_ratio_max/median/min`, `reward_effective_support`,
-`acq_max/median/min`, `above_floor_fraction`, `residual_mean/std`,
-`prior_log_ratio_mean`, `online_gradient_norm`, `replay_gradient_norm`.
+`above_floor_fraction`, `residual_mean/std`, `prior_log_ratio_mean`,
+`online_gradient_norm`, `replay_gradient_norm`.
 
-~5,000 rows and 26 columns a round — a few hundred KB, so this one stays
-uncompressed and greppable.
+`log_gibbon_*` summarise each batch's **unclipped** log GIBBON over its valid
+molecules. Runs before 2026-11-29 have `reward_mean/max/min/median` (clipped
+at the floor) and `acq_max/median/min` (raw values) instead, and other reward
+shapes than `power` still do. The per-step figures and the W&B round metrics
+still use the clipped reward and raw acquisition.
+
+`replay_loss` already includes `aux_coefficient * auxiliary_loss`;
+`auxiliary_loss` is unweighted.
+
+In runs before 2026-11-29 whose floor changed by round, `above_floor_fraction`
+can read 1.0 with molecules clipped: the float32 reward of a clipped molecule
+could round above the float64 floor it was compared with.
+
+~5,000 rows a round, a megabyte or two, so this one stays uncompressed and
+greppable. It is rewritten every 100 training steps, so a job killed during
+training keeps all but the last 100 steps at most. The training molecules file
+is still written only after training.
 
 Two behaviours to know:
 
@@ -243,6 +276,20 @@ training set, so this file alone is useless — it is half of a pair, and
 `x, fidelity, y, dock3_failure_reason, dock3_pprop, dock3_raw_score` — the
 docking results for the round, failures included. Replaying these over the
 initial archive reconstructs the archive at any round.
+
+### 2.8b `artifacts/sampler/s3gfn/reward/calibration/round_NNNN/prior_log_gibbon.csv.gz`
+
+`smiles, log_gibbon` for all 83,811 molecules of the fixed prior sample, scored
+with that round's surrogate: the distribution `reward_calibration` derived the
+round's `beta` and floor from (floor = 5th percentile;
+`beta = ln(K) / (p99 - median)`). Unclipped, and written **before training
+starts**, even if the calibration then fails. GIBBON's sampled max values are
+not saved, so do not count on recomputing it. Runs before 2026-11-29 do not
+have it.
+
+The derived `beta` and floor themselves are
+`sampler/s3gfn/reward/calibration/*` in `round_history.jsonl`, written only
+once sampling finishes.
 
 ### 2.9 `stage_history.jsonl` and `round_history.jsonl`
 
@@ -459,12 +506,12 @@ That is not missing data.
 
 ### 6.7 Older files store `acquisition_score`, which has been through `exp()`
 
-This applies to `scored_samples.csv` from before 2026-11-29 and to
-`training_samples_round_NNNN.csv.gz`. The config sets `log_space: true,
-log_output: false`: GIBBON computes the information gain in log space, then
-exponentiates back to a value. Rows deep in the tail underflow to exactly
-`0.0`, at which point the log is unrecoverable. Newer `scored_samples.csv`
-files store `log_gibbon`, taken before that step.
+This applies to `scored_samples.csv` and
+`training_samples_round_NNNN.csv.gz` from before 2026-11-29. The config sets
+`log_space: true, log_output: false`: GIBBON computes the information gain in
+log space, then exponentiates back to a value. Rows deep in the tail underflow
+to exactly `0.0`, at which point the log is unrecoverable. Newer files store
+`log_gibbon`, taken before that step.
 
 ### 6.8 The archive is reconstructible, not stored
 

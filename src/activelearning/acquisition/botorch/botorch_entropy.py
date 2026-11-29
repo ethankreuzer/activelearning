@@ -15,7 +15,7 @@ import logging
 import warnings
 from abc import abstractmethod
 from types import MethodType
-from typing import Any, ClassVar, Iterable, Literal, Optional
+from typing import Any, Callable, ClassVar, Iterable, Literal, Optional
 
 import torch
 from botorch.acquisition.max_value_entropy_search import (
@@ -34,6 +34,7 @@ from activelearning.acquisition.botorch.log_space_gibbon import (
     LogOutputQLowerBoundMaxValueEntropy,
     LogSpaceQLowerBoundMaxValueEntropy,
     _log_output_compute_information_gain,
+    information_gain_keeping_log,
 )
 from activelearning.runtime import RuntimeContext
 from activelearning.surrogate.surrogate import Surrogate
@@ -408,6 +409,47 @@ class QLowerBoundMaxValueEntropy(_MaxValueEntropyBase):
         finally:
             self._log_output = False
             del acqf._compute_information_gain
+
+    def score_with_log(
+        self,
+        candidates: Iterable[Candidate],
+        cost_weighting: Optional[
+            Callable[[list[float], list[Candidate]], list[float]]
+        ] = None,
+    ) -> tuple[list[float], list[float]]:
+        """Return :meth:`score` and unweighted log GIBBON from one pass.
+
+        With ``log_space`` the log is computed beside the value from the same
+        posterior, so it stays finite where the value underflows. Otherwise
+        this falls back to the logarithm of the returned scores.
+
+        Parameters
+        ----------
+        candidates : Iterable[Candidate]
+            Candidates to score one by one.
+        cost_weighting : callable, optional
+            Passed to :meth:`score`. It does not affect the log.
+
+        Returns
+        -------
+        result : tuple[list[float], list[float]]
+            The scores exactly as :meth:`score` returns them, and the log
+            information gain, both in input order.
+        """
+        acqf = self._botorch_acqf
+        if acqf is None or self._log_output or not self._log_space:
+            return super().score_with_log(candidates, cost_weighting)
+        log_gains: list[torch.Tensor] = []
+        acqf._compute_information_gain = MethodType(
+            information_gain_keeping_log(log_gains), acqf
+        )
+        try:
+            scores = self.score(candidates, cost_weighting=cost_weighting)
+        finally:
+            del acqf._compute_information_gain
+        return scores, [
+            value for chunk in log_gains for value in chunk.reshape(-1).tolist()
+        ]
 
     def _construct_botorch_acquisition(self, candidate_set: torch.Tensor) -> Any:
         """Construct the BoTorch GIBBON object for a support tensor."""

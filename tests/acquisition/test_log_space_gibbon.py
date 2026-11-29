@@ -504,6 +504,51 @@ def test_log_score_is_finite_where_the_score_underflows(
     assert np.isfinite(acq.log_score(candidates)).all()
 
 
+def test_score_with_log_returns_score_unchanged_beside_log_score(
+    sf_observations: list[Observation], candidates: list[Candidate]
+) -> None:
+    surrogate = _sf_surrogate(sf_observations)
+    acq = QLowerBoundMaxValueEntropy(
+        candidate_set_spec=TrainDataCandidateSetSpec(),
+        log_space=True,
+        score_chunk_size=5,  # several forward passes, so the logs must stay ordered
+    )
+    _score(acq, surrogate, sf_observations, candidates)
+
+    def halve(scores: list[float], _: list[Candidate]) -> list[float]:
+        return [score / 2.0 for score in scores]
+
+    values, logs = acq.score_with_log(candidates)
+    weighted, weighted_logs = acq.score_with_log(candidates, cost_weighting=halve)
+
+    np.testing.assert_array_equal(values, acq.score(candidates))
+    np.testing.assert_allclose(logs, acq.log_score(candidates), rtol=0, atol=1e-12)
+    np.testing.assert_array_equal(
+        weighted, acq.score(candidates, cost_weighting=halve)
+    )
+    # The cost weighting reaches the score, not the log.
+    np.testing.assert_array_equal(weighted_logs, logs)
+    assert "_compute_information_gain" not in vars(acq._botorch_acqf)
+
+
+def test_score_with_log_is_finite_where_the_score_underflows(
+    sf_observations: list[Observation], candidates: list[Candidate]
+) -> None:
+    surrogate = _sf_surrogate(sf_observations)
+    acq = QLowerBoundMaxValueEntropy(
+        candidate_set_spec=TrainDataCandidateSetSpec(), log_space=True
+    )
+    _score(acq, surrogate, sf_observations, candidates)
+    acq._botorch_acqf.posterior_max_values = torch.full_like(
+        acq._botorch_acqf.posterior_max_values, 1e4
+    )
+
+    values, logs = acq.score_with_log(candidates)
+
+    assert values == [0.0] * len(candidates)
+    assert np.isfinite(logs).all()
+
+
 def test_mf_wrapper_log_output_includes_log_cost(
     mf_observations: list[Observation], candidates: list[Candidate]
 ) -> None:

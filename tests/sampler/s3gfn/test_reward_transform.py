@@ -119,7 +119,7 @@ def test_power_rejects_negative_scores() -> None:
 def test_exponential_accepts_negative_scores() -> None:
     """The default transform is defined for scores of either sign."""
     scores = [-1.0, 1.0]
-    acq_scores, transformed = _score_candidates(
+    acq_scores, transformed, _ = _score_candidates(
         _acquisition(scores),
         _candidates(2),
         cost_fn=None,
@@ -133,7 +133,7 @@ def test_exponential_accepts_negative_scores() -> None:
 def test_power_returns_the_untransformed_acq_alongside() -> None:
     """Diagnostics need acq itself, not only the logarithm the loss consumes."""
     scores = [1.0, 100.0]
-    acq_scores, transformed = _score_candidates(
+    acq_scores, transformed, _ = _score_candidates(
         _acquisition(scores),
         _candidates(2),
         cost_fn=None,
@@ -199,8 +199,8 @@ def test_exponential_ignores_the_fixed_floor() -> None:
 
 
 def test_score_candidates_applies_the_fixed_floor() -> None:
-    """The sampler's floor reaches the transform."""
-    _, transformed = _score_candidates(
+    """The sampler's floor reaches the transform, and not the logs."""
+    _, transformed, logs = _score_candidates(
         _acquisition([0.0, 1.0]),
         _candidates(2),
         cost_fn=None,
@@ -208,3 +208,5 @@ def test_score_candidates_applies_the_fixed_floor() -> None:
         log_score_floor=-100.0,
     )
     assert transformed == pytest.approx([-100.0, 0.0])
+    # Without score_with_log a zero has only -inf to give: unclipped, not floored.
+    assert logs == [-math.inf, 0.0]

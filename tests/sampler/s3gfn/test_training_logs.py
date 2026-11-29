@@ -376,3 +376,108 @@ def test_generation_summary_skips_a_round_that_recorded_nothing(
 
     assert written is None
     assert list(tmp_path.iterdir()) == []
+
+
+def _step_with_log_scores() -> _RoundMetrics:
+    """One step whose third molecule lies far below the floor."""
+    metrics = _RoundMetrics()
+    metrics.record_training_step(
+        generated_count=3,
+        valid_count=3,
+        synthesizable_count=3,
+        online_loss=1.5,
+        replay_loss=None,
+        auxiliary_loss=None,
+        log_z=-12.0,
+        raw_reward_scores=[-1.0, -2.0, -150.0],
+        acq_scores=[0.5, 0.1, 0.0],
+        smiles=["CCO", "CCN", "c1ccccc1"],
+        unique_count=3,
+        beta=0.1,
+        log_score_floor=-150.0,
+        log_scores=[-1.0, -2.0, -900.0],
+        log_score_column="log_gibbon",
+    )
+    return metrics
+
+
+def test_training_samples_log_holds_only_the_unclipped_log_score(
+    tmp_path: Path,
+) -> None:
+    """Neither the clipped reward nor the raw acquisition is written."""
+    write_training_samples_log(
+        _step_with_log_scores(), str(tmp_path / "s_{round}.csv.gz"), round_index=1
+    )
+
+    with gzip.open(tmp_path / "s_0001.csv.gz", "rt", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert list(rows[0]) == ["step", "smiles", "log_gibbon"]
+    assert [float(row["log_gibbon"]) for row in rows] == [-1.0, -2.0, -900.0]
+
+
+def test_training_steps_log_summarises_the_unclipped_log_score(
+    tmp_path: Path,
+) -> None:
+    """The batch statistics ignore the floor; the floor diagnostics keep it."""
+    write_training_steps_log(
+        _step_with_log_scores(), str(tmp_path / "steps_{round}.csv"), round_index=1
+    )
+
+    with (tmp_path / "steps_0001.csv").open(newline="") as handle:
+        (row,) = csv.DictReader(handle)
+    assert float(row["log_gibbon_max"]) == -1.0
+    assert float(row["log_gibbon_median"]) == -2.0
+    assert float(row["log_gibbon_min"]) == -900.0
+    assert float(row["log_gibbon_mean"]) == pytest.approx(-301.0)
+    assert not {
+        "reward_mean",
+        "reward_max",
+        "reward_min",
+        "reward_median",
+        "acq_max",
+        "acq_median",
+        "acq_min",
+    } & set(row)
+    assert float(row["above_floor_fraction"]) == pytest.approx(2.0 / 3.0)
+    assert "reward_effective_support" in row
+
+
+def test_log_scores_must_align_with_the_rewards() -> None:
+    with pytest.raises(ValueError, match="align"):
+        _RoundMetrics().record_training_step(
+            generated_count=2,
+            valid_count=2,
+            synthesizable_count=2,
+            online_loss=None,
+            replay_loss=None,
+            auxiliary_loss=None,
+            log_z=0.0,
+            raw_reward_scores=[-1.0, -2.0],
+            log_scores=[-1.0],
+        )
+
+
+def test_training_steps_log_is_replaced_whole_when_rewritten(tmp_path: Path) -> None:
+    """Training rewrites the file, so each rewrite must leave only itself."""
+    path = str(tmp_path / "steps_{round}.csv")
+    metrics = _step_with_log_scores()
+    write_training_steps_log(metrics, path, round_index=1)
+    metrics.record_training_step(
+        generated_count=1,
+        valid_count=0,
+        synthesizable_count=0,
+        online_loss=None,
+        replay_loss=None,
+        auxiliary_loss=None,
+        log_z=0.0,
+        raw_reward_scores=[],
+        log_scores=[],
+        log_score_column="log_gibbon",
+    )
+    write_training_steps_log(metrics, path, round_index=1)
+
+    with (tmp_path / "steps_0001.csv").open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["step"] for row in rows] == ["1", "2"]
+    assert rows[1]["log_gibbon_median"] == ""
+    assert [entry.name for entry in tmp_path.iterdir()] == ["steps_0001.csv"]

@@ -334,6 +334,11 @@ sampler:
   # until 2026-10-23.
   pool_log_path: outputs/ampc/single_fidelity_al/${run_name}/generated_pool_round_{round}.csv
   reject_log_path: outputs/ampc/single_fidelity_al/${run_name}/rejects_round_{round}.csv
+  # One small JSON a round: final-generation attempts, yield, invalid and
+  # duplicate rates, reject counts, training totals, beta and the floor. Also
+  # written when final generation fails, which leaves round_history.jsonl with
+  # nothing for the round; not written when training fails.
+  generation_summary_path: outputs/ampc/single_fidelity_al/${run_name}/generation_summary_round_{round}.json
   # Every molecule generated WHILE TRAINING, and the per-step series the
   # eleven per-step figures are drawn from. Both exist because the policy is
   # never checkpointed: the pool above is one snapshot taken after a round's
@@ -343,6 +348,11 @@ sampler:
   # rows of per-step series, a few hundred KB, left uncompressed.
   training_sample_log_path: outputs/ampc/single_fidelity_al/${run_name}/training_samples_round_{round}.csv.gz
   training_step_log_path: outputs/ampc/single_fidelity_al/${run_name}/training_steps_round_{round}.csv
+  # The log GIBBON of all 83,811 prior molecules, one file a round: the
+  # distribution reward_calibration derived that round's beta and floor from.
+  # Written before training starts. It cannot be recomputed after the run,
+  # since GIBBON's sampled max values are not saved.
+  prior_score_log_path: outputs/ampc/single_fidelity_al/${run_name}/artifacts/sampler/s3gfn/reward/calibration/round_{round}/prior_log_gibbon.csv.gz
 
 # Removes every candidate with SA >= sa_threshold from the 100k pool BEFORE the
 # selector runs, so whatever selection strategy is configured only ever sees

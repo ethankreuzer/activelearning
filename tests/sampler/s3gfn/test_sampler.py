@@ -940,6 +940,41 @@ def test_round_metrics_aggregate_scalars_and_figures(
         plt.close(figure)
 
 
+def test_a_pool_without_duplicates_logs_a_zero_duplicate_rate(make_sampler) -> None:
+    """A gap in the series would read the same as never having recorded it."""
+    sampler = make_sampler()
+    sampler.round_metrics.record_generation_batch(
+        attempts=5,
+        invalid_count=0,
+        duplicate_count=0,
+    )
+
+    logged, _ = sampler.drain_round_diagnostics(include_figures=False, max_points=10)
+
+    assert logged["sampler/s3gfn/generation/reject/duplicate"] == 0
+    assert logged["sampler/s3gfn/generation/reject_rate/duplicate"] == 0.0
+
+
+def test_no_duplicate_rate_is_logged_before_final_generation(make_sampler) -> None:
+    """A round that stopped during training has no pool to report on."""
+    sampler = make_sampler()
+    sampler.round_metrics.record_training_step(
+        generated_count=2,
+        valid_count=2,
+        synthesizable_count=2,
+        online_loss=1.0,
+        replay_loss=None,
+        auxiliary_loss=None,
+        log_z=0.0,
+        raw_reward_scores=[-1.0, -2.0],
+    )
+
+    logged, _ = sampler.drain_round_diagnostics(include_figures=False, max_points=10)
+
+    assert logged["sampler/s3gfn/train/generated_total"] == 2
+    assert not [key for key in logged if "/generation/reject" in key]
+
+
 def test_sampler_drains_round_metrics_without_touching_runtime_logger(
     make_sampler,
     fake_model,
@@ -1151,3 +1186,107 @@ def test_pool_log_is_disabled_by_default(make_sampler, tmp_path) -> None:
     # No path configured: nothing is written and nothing raises.
     sampler._write_pool_log(1, [Candidate(x="CCO", fidelity=1)])
     assert list(tmp_path.iterdir()) == []
+
+
+# Round 2 of job 28965185 derived this floor. float32 rounds it UP.
+_FLOOR_THAT_ROUNDS_UP = -180.81119051269235
+
+
+def test_clipped_molecules_do_not_count_as_above_the_floor(make_sampler) -> None:
+    """The stored float32 reward of a clipped molecule exceeds the exact floor."""
+    assert torch.tensor(_FLOOR_THAT_ROUNDS_UP).item() > _FLOOR_THAT_ROUNDS_UP
+
+    class _BelowFloorAcquisition:
+        supports_singleton_scoring = True
+        log_score_column = "log_gibbon"
+
+        @staticmethod
+        def score(candidates, cost_weighting=None):
+            return [1e-100] * len(candidates)
+
+    model = _GradientTrainingModel()
+    sampler = make_sampler(
+        n_samples=1,
+        batch_size=1,
+        replay_batch_size=4,
+        model_dtype="float32",
+        reward_transform="power",
+        log_score_floor=_FLOOR_THAT_ROUNDS_UP,
+    )
+
+    sampler._train_step(
+        model=model,
+        synthesizability=FakeSynthesizability(),
+        positive_buffer=sampler_module.ReplayBuffer(pad_token_id=0, capacity=4),
+        negative_buffer=None,
+        molecule_chem=FakeChem,
+        acquisition=_BelowFloorAcquisition(),
+        cost_fn=None,
+        optimizer=torch.optim.SGD(
+            [
+                *model.policy.parameters(),
+                *model.fidelity_head.parameters(),
+                model.log_z,
+            ],
+            lr=0.1,
+        ),
+    )
+
+    metrics = sampler.round_metrics
+    assert metrics.above_floor_fractions == [0.0]
+    # The data files get the value from before the clip.
+    assert metrics.log_score_column == "log_gibbon"
+    assert metrics.log_score_medians == pytest.approx([-230.2585092994046])
+    assert metrics.raw_reward_medians == pytest.approx([_FLOOR_THAT_ROUNDS_UP])
+
+
+def test_step_log_is_written_every_100_steps_during_training(
+    make_sampler, tmp_path
+) -> None:
+    """A job killed during training keeps everything up to the last hundred."""
+    sampler = make_sampler(
+        n_train_steps=250,
+        training_step_log_path=str(tmp_path / "steps_{round}.csv"),
+    )
+    path = tmp_path / "steps_0001.csv"
+    rows_on_disk: dict[int, int] = {}
+
+    def fake_step(**kwargs):
+        step = len(sampler.round_metrics.generated_counts) + 1
+        # What a kill during this step would leave behind.
+        rows_on_disk[step] = (
+            len(path.read_text().splitlines()) - 1 if path.exists() else 0
+        )
+        sampler.round_metrics.record_training_step(
+            generated_count=1,
+            valid_count=1,
+            synthesizable_count=1,
+            online_loss=1.0,
+            replay_loss=None,
+            auxiliary_loss=None,
+            log_z=0.0,
+            raw_reward_scores=[-1.0],
+        )
+        return 1, 1, 1, 1.0, None, None
+
+    sampler._train_step = fake_step
+    sampler._build_training_optimizer = lambda model: None
+    sampler._build_scheduler = lambda optimizer: None
+
+    sampler._train_round(
+        model=None,
+        synthesizability=None,
+        positive_buffer=[],
+        negative_buffer=None,
+        molecule_chem=None,
+        acquisition=None,
+        cost_fn=None,
+    )
+
+    assert [rows_on_disk[step] for step in (100, 101, 200, 201, 250)] == [
+        0,
+        100,
+        100,
+        200,
+        200,
+    ]

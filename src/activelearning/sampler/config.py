@@ -450,6 +450,11 @@ class S3GFNSamplerConfig(BaseModel):
     same numbers the per-step figures are drawn from, as data, so they can be
     re-binned or overlaid rather than only looked at. One row per step. None
     disables it.
+    prior_score_log_path : str, optional
+    Gzipped CSV of every prior molecule's unclipped log acquisition, one file a
+    round, written as soon as ``reward_calibration`` scores the prior and so
+    before training. ``{round}`` is replaced by the round index. None disables
+    it.
     generation_summary_path : str, optional
     JSON of the round's generation and training counts -- attempts, yield, why
     strings were rejected, validity and uniqueness totals -- with ``{round}``
@@ -517,6 +522,7 @@ class S3GFNSamplerConfig(BaseModel):
     pool_log_path: str | None = None
     training_sample_log_path: str | None = None
     training_step_log_path: str | None = None
+    prior_score_log_path: str | None = None
     generation_summary_path: str | None = None
     step_bin_size: int = Field(default=100, ge=1)
     seed: int = Field(default=42, ge=0)
@@ -648,6 +654,7 @@ class S3GFNSamplerConfig(BaseModel):
             pool_log_path=self.pool_log_path,
             training_sample_log_path=self.training_sample_log_path,
             training_step_log_path=self.training_step_log_path,
+            prior_score_log_path=self.prior_score_log_path,
             generation_summary_path=self.generation_summary_path,
             step_bin_size=self.step_bin_size,
             seed=self.seed,

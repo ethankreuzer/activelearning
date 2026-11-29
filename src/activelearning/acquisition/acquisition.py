@@ -7,6 +7,33 @@ from activelearning.surrogate.surrogate import Surrogate
 from activelearning.utils.types import Candidate, Observation
 
 
+def log_of_scores(scores: Iterable[float], score_scale: str = "value") -> list[float]:
+    """Return the natural log of each score.
+
+    Parameters
+    ----------
+    scores : Iterable[float]
+        Acquisition scores.
+    score_scale : str, default="value"
+        ``"log"`` means the scores are already logarithms and are returned
+        unchanged.
+
+    Returns
+    -------
+    list[float]
+        ``-inf`` for a zero score and ``nan`` for a negative one, which has no
+        logarithm.
+    """
+    if score_scale == "log":
+        return list(scores)
+    return [
+        math.log(score)
+        if score > 0.0
+        else (-math.inf if score == 0.0 else math.nan)
+        for score in scores
+    ]
+
+
 class Acquisition(ABC, ALRuntimeMixin):
     """Abstract acquisition interface used to evaluate candidate utility.
 
@@ -151,15 +178,41 @@ class Acquisition(ABC, ALRuntimeMixin):
             for a negative one, which has no logarithm. Scores that are
             already on the log scale are returned unchanged.
         """
-        scores = self.score(candidates)
-        if self.score_scale == "log":
-            return list(scores)
-        return [
-            math.log(score)
-            if score > 0.0
-            else (-math.inf if score == 0.0 else math.nan)
-            for score in scores
-        ]
+        return log_of_scores(self.score(candidates), self.score_scale)
+
+    def score_with_log(
+        self,
+        candidates: Iterable[Candidate],
+        cost_weighting: Optional[
+            Callable[[list[float], list[Candidate]], list[float]]
+        ] = None,
+    ) -> tuple[list[float], list[float]]:
+        """Return :meth:`score` and a log score per candidate from one pass.
+
+        This default takes the logarithm of the returned scores, so it includes
+        any cost weighting and a zero score gives ``-inf``. Acquisitions that
+        can compute the unweighted logarithm directly should override it.
+
+        Parameters
+        ----------
+        candidates : Iterable[Candidate]
+            Candidates to score one by one.
+        cost_weighting : callable, optional
+            Passed to :meth:`score`.
+
+        Returns
+        -------
+        result : tuple[list[float], list[float]]
+            The scores exactly as :meth:`score` returns them, and the log
+            scores, both in input order.
+        """
+        cand_list = list(candidates)
+        scores = (
+            self.score(cand_list)
+            if cost_weighting is None
+            else self.score(cand_list, cost_weighting=cost_weighting)
+        )
+        return scores, log_of_scores(scores, self.score_scale)
 
     def score_batches(
         self,

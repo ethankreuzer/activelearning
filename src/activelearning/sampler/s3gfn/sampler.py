@@ -26,6 +26,7 @@ from typing import Any, Callable, Iterable, Literal, Sequence
 import torch
 from torch import Tensor
 
+from activelearning.acquisition.acquisition import log_of_scores
 from activelearning.acquisition.cost_utility import cost_weighting_from_cost_fn
 from activelearning.sampler.reward_calibration import (
     RewardCalibrationSettings,
@@ -48,6 +49,7 @@ from activelearning.sampler.s3gfn.logging import (
     _RoundMetrics,
     write_generation_summary,
     write_pool_log,
+    write_prior_score_log,
     write_reject_log,
     write_training_samples_log,
     write_training_steps_log,
@@ -112,6 +114,9 @@ class _PreparedMoleculeBatch:
     desalted_count : int
         How many rows of ``smiles`` were reduced to their largest fragment.
         Zero when desalting is off.
+    log_scores : tuple[float, ...]
+        The unclipped log acquisition aligned with ``smiles``, for diagnostics
+        only: log GIBBON where the acquisition is GIBBON.
     """
 
     smiles: tuple[str, ...]
@@ -123,10 +128,15 @@ class _PreparedMoleculeBatch:
     invalid_input_ids: Tensor | None = None
     invalid_smiles: tuple[str, ...] = ()
     desalted_count: int = 0
+    log_scores: tuple[float, ...] = ()
 
 
 # Warn above this beta when the acquisition reports log-scale scores.
 _LOG_SCORE_BETA_WARNING = 10.0
+
+# Training steps between rewrites of the per-step log, so a job killed during
+# training loses at most this many steps of it.
+_STEP_LOG_INTERVAL = 100
 
 
 class S3GFNSampler(S3GFNLoggingMixin, Sampler):
@@ -195,6 +205,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         pool_log_path: str | None = None,
         training_sample_log_path: str | None = None,
         training_step_log_path: str | None = None,
+        prior_score_log_path: str | None = None,
         generation_summary_path: str | None = None,
         step_bin_size: int = 100,
         seed: int = 42,
@@ -319,6 +330,12 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             CSV written at the end of each round's sampling with the retained
             rejects. ``{round}`` in the path is replaced by the round index.
             None disables the file, leaving the counts in the metrics.
+        prior_score_log_path : str or None, optional
+            Gzipped CSV of every prior molecule's unclipped log acquisition,
+            written when ``reward_calibration`` scores the prior and before
+            training starts: the distribution that round's ``beta`` and floor
+            were derived from. ``{round}`` is replaced by the round index. None
+            disables it.
         pool_log_path : str or None, optional
             CSV of the generated candidate pool, written as soon as generation
             finishes. ``{round}`` is replaced by the round index. The run
@@ -487,6 +504,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         self.pool_log_path = pool_log_path
         self.training_sample_log_path = training_sample_log_path
         self.training_step_log_path = training_step_log_path
+        self.prior_score_log_path = prior_score_log_path
         self.generation_summary_path = generation_summary_path
         self.step_bin_size = step_bin_size
         self.seed = seed
@@ -743,7 +761,16 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
                 settings.prior_set_path,
             )
         started = time.perf_counter()
-        values = _acquisition_values(acquisition, self._prior_candidates, cost_fn=cost_fn)
+        values, log_scores = _acquisition_values_and_logs(
+            acquisition, self._prior_candidates, cost_fn=cost_fn
+        )
+        # Before the scale is derived, so a prior that cannot be calibrated on
+        # still leaves the scores that show why.
+        self._write_prior_score_log(
+            self._round_index + 1,
+            log_scores,
+            column=getattr(acquisition, "log_score_column", "log_acquisition"),
+        )
         scale = derive_reward_scale(
             log_scores_from_values(values),
             settings.k,
@@ -917,6 +944,8 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             )
             if scheduler is not None:
                 scheduler.step()
+            if (step_index + 1) % _STEP_LOG_INTERVAL == 0:
+                self._write_training_step_log(self._round_index + 1)
             self._log_training_progress(
                 step_number=step_index + 1,
                 progress_interval=progress_interval,
@@ -1008,6 +1037,15 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             ),
             raw_reward_scores=prepared.reward_scores.detach().cpu().tolist(),
             acq_scores=prepared.acq_scores,
+            # Only `power` takes the log and clips it, so only there do the
+            # data files record the unclipped log in place of the reward
+            # columns. Other shapes may score negative, which has no log.
+            log_scores=(
+                prepared.log_scores if self.reward_transform == "power" else None
+            ),
+            log_score_column=getattr(
+                acquisition, "log_score_column", "log_acquisition"
+            ),
             # The molecules themselves, so the round's exploration survives
             # the run: the policy is not checkpointed and the 100k pool is
             # only a post-training snapshot.
@@ -1021,9 +1059,16 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             beta=self.beta,
             on_policy_diagnostics=on_policy_diagnostics,
             # Only `power` logs the score, so only there is the floor on the
-            # scale the post-transform scores are on.
+            # scale the post-transform scores are on. Rounded to the precision
+            # those are stored in: a floor that rounds up there would otherwise
+            # leave every clipped molecule reading as above it.
             log_score_floor=(
-                self.log_score_floor if self.reward_transform == "power" else None
+                torch.tensor(
+                    self.log_score_floor, dtype=prepared.reward_scores.dtype
+                ).item()
+                if self.reward_transform == "power"
+                and self.log_score_floor is not None
+                else None
             ),
             online_gradient_norm=online_gradient_norm,
             replay_gradient_norm=replay_gradient_norm,
@@ -1280,7 +1325,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
                 ),
             )
         ]
-        acq_scores, raw_scores = _score_candidates(
+        acq_scores, raw_scores, log_scores = _score_candidates(
             acquisition,
             candidates,
             cost_fn=cost_fn,
@@ -1300,6 +1345,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
                 device=input_ids.device,
             ),
             acq_scores=tuple(acq_scores),
+            log_scores=tuple(log_scores),
             synthesizable=tuple(labels),
             fidelity_indices=canonical_fidelity_indices,
             invalid_input_ids=invalid_input_ids,
@@ -1669,6 +1715,46 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
                     "Could not write the training %s log: %s", label, error
                 )
 
+    def _write_training_step_log(self, round_number: int) -> None:
+        """Rewrite the per-step log partway through training.
+
+        Never fails the round: the whole series is written again when the round
+        finishes.
+        """
+        if self.training_step_log_path is None:
+            return
+        try:
+            write_training_steps_log(
+                self.round_metrics,
+                self.training_step_log_path,
+                round_index=round_number,
+                log_level=logging.DEBUG,
+            )
+        except (OSError, ValueError) as error:
+            _logger.warning("Could not write the training steps log: %s", error)
+
+    def _write_prior_score_log(
+        self,
+        round_number: int,
+        log_scores: Sequence[float],
+        *,
+        column: str,
+    ) -> None:
+        """Write the prior's log scores, never failing the round for it."""
+        if self.prior_score_log_path is None:
+            return
+        assert self._prior_candidates is not None
+        try:
+            write_prior_score_log(
+                [str(candidate.x) for candidate in self._prior_candidates],
+                log_scores,
+                self.prior_score_log_path,
+                round_index=round_number,
+                column=column,
+            )
+        except OSError as error:
+            _logger.warning("Could not write the prior score log: %s", error)
+
     def _write_generation_summary(
         self,
         round_number: int,
@@ -1837,36 +1923,52 @@ def _canonicalize_to_smiles(
     return canonical
 
 
-def _acquisition_values(
+def _acquisition_values_and_logs(
     acquisition: Any,
     candidates: Sequence[Candidate],
     *,
     cost_fn: Callable[[Sequence[Candidate]], list[float]] | None,
-) -> list[float]:
-    """Return the acquisition score of each candidate, inverse-cost weighted if asked.
+) -> tuple[list[float], list[float]]:
+    """Return each candidate's acquisition score and its log from one pass.
 
     The one scoring path shared by the training reward and the reward
     calibration, so the scale a round is calibrated on is the scale it trains on.
 
+    Returns
+    -------
+    tuple[list[float], list[float]]
+        The scores, inverse-cost weighted if asked, and the log scores for the
+        round's data files. An acquisition with ``score_with_log`` supplies the
+        logs, which may then be unweighted and stay finite where a score
+        underflowed; otherwise they are the logarithm of the scores.
+
     Raises
     ------
     ValueError
-        If the score count does not match, or any score is not finite.
+        If either count does not match, or any score is not finite.
     """
-    scores = (
-        acquisition.score(candidates)
+    arguments = (
+        {}
         if cost_fn is None
-        else acquisition.score(
-            candidates,
-            cost_weighting=cost_weighting_from_cost_fn(cost_fn),
-        )
+        else {"cost_weighting": cost_weighting_from_cost_fn(cost_fn)}
     )
+    score_with_log = getattr(acquisition, "score_with_log", None)
+    if callable(score_with_log):
+        scores, logs = score_with_log(candidates, **arguments)
+    else:
+        scores, logs = acquisition.score(candidates, **arguments), None
     if len(scores) != len(candidates):
         raise ValueError("Acquisition returned a score count that does not align.")
     score_values = [float(score) for score in scores]
     if not all(math.isfinite(score) for score in score_values):
         raise ValueError("Acquisition returned a non-finite score.")
-    return score_values
+    if logs is None:
+        logs = log_of_scores(
+            score_values, getattr(acquisition, "score_scale", "value")
+        )
+    elif len(logs) != len(candidates):
+        raise ValueError("Acquisition returned a log score count that does not align.")
+    return score_values, [float(log) for log in logs]
 
 
 def _score_candidates(
@@ -1876,19 +1978,24 @@ def _score_candidates(
     cost_fn: Callable[[Sequence[Candidate]], list[float]] | None,
     transform: RewardTransform,
     log_score_floor: float | None = None,
-) -> tuple[list[float], list[float]]:
+) -> tuple[list[float], list[float], list[float]]:
     """Score candidates, optionally inverse-cost weighted, and shape the reward.
 
     Returns
     -------
-    tuple[list[float], list[float]]
+    tuple[list[float], list[float], list[float]]
         The acquisition values exactly as ``acquisition.score`` returned them
-        (``acq``), and the transformed scores the loss multiplies by ``beta``.
-        Both are kept because ``acq`` is a fixed function of the molecule while
-        the transformed score changes meaning with the transform, so diagnostics
-        can plot progress on one scale whatever the reward shape.
+        (``acq``), the transformed scores the loss multiplies by ``beta``, and
+        the unclipped log scores. ``acq`` is kept because it is a fixed function
+        of the molecule while the transformed score changes meaning with the
+        transform, so diagnostics can plot progress on one scale whatever the
+        reward shape.
     """
-    score_values = _acquisition_values(acquisition, candidates, cost_fn=cost_fn)
-    return score_values, apply_reward_transform(
-        transform, score_values, log_score_floor
+    score_values, logs = _acquisition_values_and_logs(
+        acquisition, candidates, cost_fn=cost_fn
+    )
+    return (
+        score_values,
+        apply_reward_transform(transform, score_values, log_score_floor),
+        logs,
     )
