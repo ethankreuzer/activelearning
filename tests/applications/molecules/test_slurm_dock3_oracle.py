@@ -647,3 +647,58 @@ def test_config_builds_slurm_oracle(oracle: SlurmDock3Oracle) -> None:
     )
 
     assert isinstance(config.build(), SlurmDock3Oracle)
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])
+def test_query_cancels_array_when_waiting_is_interrupted(
+    oracle: SlurmDock3Oracle,
+    error: type[BaseException],
+) -> None:
+    with patch.object(oracle, "_submit", return_value="123"):
+        with patch.object(oracle, "_wait", side_effect=error):
+            with patch.object(oracle, "_cancel") as cancel:
+                with pytest.raises(error):
+                    oracle.query([Candidate(x="CCO", fidelity=0)])
+
+    cancel.assert_called_once_with("123")
+    assert len(list(oracle._shared_work_dir.iterdir())) == 1
+
+
+def test_query_cancels_by_name_when_submission_is_interrupted(
+    oracle: SlurmDock3Oracle,
+) -> None:
+    with patch.object(oracle, "_submit", side_effect=KeyboardInterrupt):
+        with patch.object(oracle, "_cancel") as cancel:
+            with pytest.raises(KeyboardInterrupt):
+                oracle.query([Candidate(x="CCO", fidelity=0)])
+
+    (query_dir,) = oracle._shared_work_dir.iterdir()
+    cancel.assert_called_once_with(f"--name=dock3-{query_dir.name}")
+
+
+@pytest.mark.parametrize("method", ["is_file", "read_text"])
+def test_collect_results_retries_after_filesystem_error(
+    tmp_path: Path,
+    method: str,
+) -> None:
+    chunks = [[_TaskCandidate(index=0, smiles="a", fidelity=0)]]
+    _write_task_result(
+        tmp_path / "task-00000.result.json",
+        _task_result("query", 0, [(0, -60.0, None)]),
+    )
+    pending = {0}
+    results: dict[int, _TaskResult] = {}
+
+    with patch.object(Path, method, side_effect=OSError("stale file handle")):
+        invalid = SlurmDock3Oracle._collect_results(
+            tmp_path, "query", chunks, pending, results
+        )
+
+    assert invalid is False
+    assert pending == {0}
+    assert results == {}
+
+    SlurmDock3Oracle._collect_results(tmp_path, "query", chunks, pending, results)
+
+    assert pending == set()
+    assert results[0].observations[0].raw_score == pytest.approx(-60.0)

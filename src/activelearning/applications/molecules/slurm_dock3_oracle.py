@@ -571,25 +571,39 @@ class SlurmDock3Oracle(Dock3Oracle):
         query_id = uuid.uuid4().hex
         query_dir = self._shared_work_dir / query_id
         infrastructure_failure = True
+        job_id: str | None = None
 
         try:
-            query_dir.mkdir()
-            self._write_query(query_dir, query_id, chunks)
-            job_id = self._submit(query_dir, len(chunks))
-            results, infrastructure_failure = self._wait(
-                query_dir, query_id, job_id, chunks
-            )
-        except (OSError, ValueError, _SubmissionError) as error:
-            logger.warning("Slurm DOCK3 submission failed: %s", error)
-            results = {
-                task_id: _failure_result(
-                    query_id,
-                    task_id,
-                    chunk,
-                    "slurm_submission_failed",
+            try:
+                query_dir.mkdir()
+                self._write_query(query_dir, query_id, chunks)
+                job_id = self._submit(query_dir, len(chunks))
+            except (OSError, ValueError, _SubmissionError) as error:
+                logger.warning("Slurm DOCK3 submission failed: %s", error)
+                results = {
+                    task_id: _failure_result(
+                        query_id,
+                        task_id,
+                        chunk,
+                        "slurm_submission_failed",
+                    )
+                    for task_id, chunk in enumerate(chunks)
+                }
+            else:
+                results, infrastructure_failure = self._wait(
+                    query_dir, query_id, job_id, chunks
                 )
-                for task_id, chunk in enumerate(chunks)
-            }
+        except BaseException:
+            # Nothing will collect the array once this propagates, including on
+            # KeyboardInterrupt. Without an ID, sbatch may still have created
+            # it, so cancel by its unique name.
+            logger.warning(
+                "Slurm DOCK3 query interrupted; cancelling its array. "
+                "Query artifacts are at %s",
+                query_dir,
+            )
+            self._cancel(job_id or f"--name={self._job_name(query_dir)}")
+            raise
 
         observations = self._build_observations(candidate_list, results)
         self._log_summary(observations, len(chunks), results, infrastructure_failure)
@@ -665,9 +679,7 @@ class SlurmDock3Oracle(Dock3Oracle):
         array = f"0-{task_count - 1}"
         if self._max_parallel_tasks is not None:
             array += f"%{self._max_parallel_tasks}"
-        # Unique per query, so the array can be found by name if sbatch fails
-        # to report its ID.
-        job_name = f"dock3-{query_dir.name}"
+        job_name = self._job_name(query_dir)
         command = [
             "sbatch",
             "--parsable",
@@ -700,6 +712,15 @@ class SlurmDock3Oracle(Dock3Oracle):
             return found
         self._cancel(f"--name={job_name}")
         raise _SubmissionError(problem)
+
+    @staticmethod
+    def _job_name(query_dir: Path) -> str:
+        """Return the array's job name.
+
+        It is unique per query, so the array can be found or cancelled by name
+        when ``sbatch`` has not reported its ID.
+        """
+        return f"dock3-{query_dir.name}"
 
     def _find_job(self, job_name: str) -> str | None:
         """Return the ID of this user's single queued array named ``job_name``."""
@@ -823,20 +844,31 @@ class SlurmDock3Oracle(Dock3Oracle):
         pending: set[int],
         results: dict[int, _TaskResult],
     ) -> bool:
-        """Read newly published task results and flag malformed files."""
+        """Read newly published task results and flag malformed files.
+
+        A task whose result cannot be read because of a filesystem error stays
+        pending, to be read again at the next collection.
+        """
         invalid = False
         for task_id in tuple(sorted(pending)):
             path = _task_result_path(query_dir, task_id)
-            if not path.is_file():
-                continue
             try:
+                if not path.is_file():
+                    continue
                 result = _read_task_result(
                     path,
                     expected_query_id=query_id,
                     expected_task_id=task_id,
                     expected_indices={candidate.index for candidate in chunks[task_id]},
                 )
+            except OSError as error:
+                logger.warning("Could not access %s; will retry: %s", path, error)
+                continue
             except ValueError as error:
+                # _read_json wraps read errors in ValueError.
+                if isinstance(error.__cause__, OSError):
+                    logger.warning("Could not read %s; will retry: %s", path, error)
+                    continue
                 logger.warning("Ignoring invalid Slurm task result: %s", error)
                 result = _failure_result(
                     query_id,
