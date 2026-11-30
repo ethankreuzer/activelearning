@@ -1,0 +1,25 @@
+# Switch subset_fixed_gp.yaml from in-job docking to SlurmDock3Oracle, for the
+# one-round parallel-docking test (jobs/slurm_dock3_scaling_test.sh).
+#
+# Pass it after the base config. OmegaConf merges mappings, so the DOCK files,
+# dock64 build and hit-rate settings are inherited from the base oracle block;
+# SlurmDock3OracleConfig accepts every Dock3OracleConfig field.
+oracle:
+  type: SlurmDock3Oracle
+  cxcalc_exe: /home/ethankrz/dock/cxcalc_fast
+  num_array_tasks: 4
+  max_parallel_tasks: 4
+  # Also each task's --cpus-per-task.
+  num_workers: 48
+  # Must be visible to every node.
+  shared_work_dir: /scratch/ethankrz/activelearning/dock3_queries
+  poll_interval: 60.0
+  # Seconds from submission, queue time included. Below the parent's time limit,
+  # so a stuck array is cancelled and reported while the parent is still alive.
+  max_wait: 7200.0
+  sbatch_args:
+    - --account=def-mailhoto_cpu
+    - --nodes=1
+    - --ntasks=1
+    - --mem=96G
+    - --time=01:00:00

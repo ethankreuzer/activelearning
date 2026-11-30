@@ -1,0 +1,23 @@
+# Dock through SlurmDock3Oracle in the multi-round runs. Pass it after the base
+# config; the DOCK files and dock64 build are inherited from the base oracle block.
+oracle:
+  type: SlurmDock3Oracle
+  cxcalc_exe: /home/ethankrz/dock/cxcalc_fast
+  # 5,000 docks are 1,250 per task. In job 28976569, 500 per task took about
+  # 7 minutes and the largest task peaked at 28 GB.
+  num_array_tasks: 4
+  max_parallel_tasks: 4
+  # Also each task's --cpus-per-task.
+  num_workers: 48
+  # Must be visible to every node.
+  shared_work_dir: /scratch/ethankrz/activelearning/dock3_queries
+  poll_interval: 60.0
+  # Seconds from submission, queue time included. Long, because a cancelled
+  # array loses the round's unfinished docks.
+  max_wait: 14400.0
+  sbatch_args:
+    - --account=def-mailhoto_cpu
+    - --nodes=1
+    - --ntasks=1
+    - --mem=64G
+    - --time=01:00:00
