@@ -49,7 +49,7 @@ surrogate:
   # One lengthscale per feature, BoTorch's default. false shares one
   # lengthscale across all 512 under the same prior; the job sets it from
   # KERNEL=ard|iso.
-  ard: true
+  ard: false
   # Per-dimension min-max to [0, 1], which the dimension-scaled lengthscale
   # prior assumes.
   scale_inputs: true
