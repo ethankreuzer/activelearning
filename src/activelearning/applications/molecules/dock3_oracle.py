@@ -19,10 +19,12 @@ optional ``molecules`` extra is required to import it.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +33,7 @@ import tempfile
 import threading
 import time
 import weakref
+import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -43,7 +46,7 @@ from activelearning.applications.molecules._parallel import (
 from activelearning.applications.molecules._subprocess import _run_subprocess
 from activelearning.applications.molecules.hit_rate import HitRateModel
 from activelearning.oracle.multi_fidelity_oracle import MultiFidelityOracle
-from activelearning.utils.types import Candidate, Observation
+from activelearning.utils.types import Candidate, DockingPose, Observation
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,14 @@ DEFAULT_DOCK64_EXE = "/project/rrg-mailhoto/share/dock64"
 _INDOCK_VER_OLD = "DOCK 3.7 parameter"
 _INDOCK_VER_NEW = "DOCK 3.8 parameter"
 _INDOCK_LIGAND_PLACEHOLDER = "split_database_index"
+
+# dock64 writes a pose to its MOL2 output only if the total score is at or below
+# mol2_score_maximum (-80 in the AmpC template, which most molecules miss). This
+# value is high enough to keep every pose.
+_INDOCK_MOL2_CUTOFF = re.compile(r"^([ \t]*mol2_score_maximum[ \t]+)\S+", re.MULTILINE)
+_INDOCK_MOL2_CUTOFF_ALL = "1.0e10"
+# Matches INDOCK's output_file_prefix, ``test.``.
+_POSE_FILE_GLOB = "test.*mol2*"
 
 # OUTDOCK format signals. The leading whitespace is part of the match.
 _OUTDOCK_HEADER = "  mol#           id_num"
@@ -380,7 +391,13 @@ def _extract_db2(tgz_path: Path, extract_dir: Path) -> Path:
     return db2_files[0]
 
 
-def _build_indock(indock_template: Path, db2_path: Path, dest_dir: Path) -> Path:
+def _build_indock(
+    indock_template: Path,
+    db2_path: Path,
+    dest_dir: Path,
+    *,
+    save_all_poses: bool = False,
+) -> Path:
     """Patch the INDOCK template for this ligand and write it into ``dest_dir``.
 
     Parameters
@@ -393,6 +410,8 @@ def _build_indock(indock_template: Path, db2_path: Path, dest_dir: Path) -> Path
         Directory to write the patched INDOCK into. This is also dock64's
         working directory, so the ligand path is made relative to it when
         possible.
+    save_all_poses : bool, default=False
+        Raise ``mol2_score_maximum`` so every pose is written to MOL2 output.
 
     Returns
     -------
@@ -401,6 +420,8 @@ def _build_indock(indock_template: Path, db2_path: Path, dest_dir: Path) -> Path
     """
     text = indock_template.read_text()
     text = text.replace(_INDOCK_VER_OLD, _INDOCK_VER_NEW)
+    if save_all_poses:
+        text = _INDOCK_MOL2_CUTOFF.sub(rf"\g<1>{_INDOCK_MOL2_CUTOFF_ALL}", text)
 
     try:
         db2_ref: Path = db2_path.relative_to(dest_dir)
@@ -413,6 +434,24 @@ def _build_indock(indock_template: Path, db2_path: Path, dest_dir: Path) -> Path
     out = dest_dir / "INDOCK_run"
     out.write_text(text)
     return out
+
+
+def _read_pose_file(run_dir: Path) -> Optional[str]:
+    """Return the MOL2 text dock64 wrote in ``run_dir``, or ``None``.
+
+    Never raises: losing a pose must not turn a scored molecule into a failure.
+    """
+    try:
+        texts = []
+        for path in sorted(run_dir.glob(_POSE_FILE_GLOB)):
+            data = path.read_bytes()
+            if path.suffix == ".gz":
+                data = gzip.decompress(data)
+            texts.append(data.decode("utf-8", errors="replace"))
+        return "".join(texts) or None
+    except (OSError, EOFError, zlib.error) as error:
+        logger.warning("Could not read the docked pose in %s: %s", run_dir, error)
+        return None
 
 
 def _run_dock64(
@@ -709,6 +748,7 @@ class Dock3Oracle(MultiFidelityOracle):
         num_workers: Optional[int] = None,
         hitrate_target: str = "ampc",
         warmup: bool = True,
+        save_poses: bool = True,
     ) -> None:
         """Initialize the DOCK3-backed molecular oracle.
 
@@ -760,6 +800,10 @@ class Dock3Oracle(MultiFidelityOracle):
         self._ligbuild_timeout = ligbuild_timeout
         self._cxcalc_exe = None if cxcalc_exe is None else str(cxcalc_exe)
         self._pki_threshold = pki_threshold
+        self._save_poses = save_poses
+        # MOL2 text by SMILES for the batch in flight, filled by the workers.
+        self._pose_by_smiles: dict[str, str] = {}
+        self._query_poses: list[DockingPose] = []
         self._num_workers = resolve_num_workers(num_workers)
 
         # One receptor grid copy per oracle, shared read-only by every
@@ -856,6 +900,8 @@ class Dock3Oracle(MultiFidelityOracle):
             )
             for candidate in candidates
         ]
+        self._pose_by_smiles = {}
+        self._query_poses = []
         if not prepared:
             return []
 
@@ -905,7 +951,31 @@ class Dock3Oracle(MultiFidelityOracle):
                 )
             )
         self._log_query_failure_summary(results, workers_used)
+        if self._save_poses:
+            self._collect_query_poses(prepared, results)
         return observations
+
+    def drain_query_poses(self) -> list[DockingPose]:
+        """Return and clear the docked poses of the most recent query."""
+        poses, self._query_poses = self._query_poses, []
+        return poses
+
+    def _collect_query_poses(
+        self,
+        prepared: Sequence[tuple[int, str]],
+        results: Sequence[tuple[float, Optional[str]]],
+    ) -> None:
+        """Pair each queried molecule with the pose its docking wrote."""
+        missing = 0
+        for (fidelity, smiles), (raw, reason) in zip(prepared, results):
+            mol2 = self._pose_by_smiles.get(smiles)
+            if mol2 is not None:
+                self._query_poses.append(DockingPose(smiles, fidelity, raw, mol2))
+            elif reason is None:
+                missing += 1
+        self._pose_by_smiles = {}
+        if missing:
+            logger.warning("%d scored molecule(s) have no saved pose.", missing)
 
     def _collect_with_progress(
         self,
@@ -1239,7 +1309,12 @@ class Dock3Oracle(MultiFidelityOracle):
             # this oracle's single shared dockfiles copy.
             dock_root = self._get_dock_root()
             run_dir = Path(tempfile.mkdtemp(prefix="r", dir=str(dock_root)))
-            indock_path = _build_indock(self._indock_template, db2_path, run_dir)
+            indock_path = _build_indock(
+                self._indock_template,
+                db2_path,
+                run_dir,
+                save_all_poses=self._save_poses,
+            )
 
             try:
                 _run_dock64(
@@ -1254,6 +1329,11 @@ class Dock3Oracle(MultiFidelityOracle):
                     "dock64 failed for %r (workdir=%s): %s", smiles, work_dir, error
                 )
                 return float("nan"), _classify_failure("dock64", str(error))
+
+            if self._save_poses:
+                mol2 = _read_pose_file(run_dir)
+                if mol2 is not None:
+                    self._pose_by_smiles[smiles] = mol2
 
             score = _parse_outdock_score(run_dir / "OUTDOCK")
             if score is None:

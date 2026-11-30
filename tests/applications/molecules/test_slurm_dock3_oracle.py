@@ -22,7 +22,7 @@ from activelearning.applications.molecules.slurm_dock3_oracle import (
     _write_task_result,
 )
 from activelearning.oracle.config import SlurmDock3OracleConfig
-from activelearning.utils.types import Candidate, Observation
+from activelearning.utils.types import Candidate, DockingPose, Observation
 
 
 def _make_hitrate_files(directory: Path) -> dict[str, str | float]:
@@ -559,6 +559,10 @@ def test_worker_uses_base_oracle_and_publishes_results(
     class FakeDock3Oracle:
         def __init__(self, **kwargs):
             assert kwargs["num_workers"] == 2
+            assert kwargs["save_poses"] is True
+
+        def drain_query_poses(self):
+            return [DockingPose("CCO", 0, -70.0, "pose text\n")]
 
         def query(self, candidates):
             return [
@@ -585,6 +589,7 @@ def test_worker_uses_base_oracle_and_publishes_results(
         expected_indices={0},
     )
     assert result.observations[0].raw_score == pytest.approx(-70.0)
+    assert result.observations[0].mol2 == "pose text\n"
 
 
 def test_worker_publishes_task_failure_result(
@@ -702,3 +707,25 @@ def test_collect_results_retries_after_filesystem_error(
 
     assert pending == set()
     assert results[0].observations[0].raw_score == pytest.approx(-60.0)
+
+
+def test_build_poses_follows_candidate_order_and_skips_missing() -> None:
+    candidates = [_TaskCandidate(index, smiles, 0) for index, smiles in enumerate("abc")]
+    results = {
+        0: _TaskResult("query", 0, (_TaskObservation(2, -1.0, None, "pose c"),)),
+        1: _TaskResult(
+            "query",
+            1,
+            (
+                _TaskObservation(1, float("nan"), "failed"),
+                _TaskObservation(0, -2.0, None, "pose a"),
+            ),
+        ),
+    }
+
+    poses = SlurmDock3Oracle._build_poses(candidates, results)
+
+    assert [(pose.smiles, pose.mol2) for pose in poses] == [
+        ("a", "pose a"),
+        ("c", "pose c"),
+    ]

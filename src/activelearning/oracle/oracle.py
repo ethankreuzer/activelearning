@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Collection
 from typing import Sequence
 
-from activelearning.utils.types import Candidate, Observation
+from activelearning.utils.types import Candidate, DockingPose, Observation
 from activelearning.runtime import ALRuntimeMixin
 
 
@@ -82,6 +82,17 @@ class Oracle(ABC, ALRuntimeMixin):
             For single-fidelity oracles, returns a single-element list.
         """
         return sorted(self.get_fidelity_confidences().keys())
+
+    def drain_query_poses(self) -> list[DockingPose]:
+        """Return and clear the docked poses of the most recent query.
+
+        Returns
+        -------
+        list[DockingPose]
+            Poses in candidate order, omitting molecules without one. Empty for
+            oracles that do not dock.
+        """
+        return []
 
     @abstractmethod
     def get_fidelity_confidences(self) -> dict[int, float]:

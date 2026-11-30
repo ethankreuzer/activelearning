@@ -56,6 +56,8 @@ def run_worker(manifest_path: Path, task_id: int) -> int:
             for candidate in candidates
         ]
         observations = oracle.query(queried)
+        # One entry per SMILES: repeats of a molecule share its pose.
+        poses = {pose.smiles: pose.mol2 for pose in oracle.drain_query_poses()}
         if len(observations) != len(candidates):
             raise ValueError("oracle returned the wrong number of observations")
 
@@ -73,7 +75,14 @@ def run_worker(manifest_path: Path, task_id: int) -> int:
                 raise ValueError("oracle returned an invalid raw docking score")
             if reason is not None and not isinstance(reason, str):
                 raise ValueError("oracle returned an invalid failure reason")
-            rows.append(_TaskObservation(candidate.index, float(raw_score), reason))
+            rows.append(
+                _TaskObservation(
+                    candidate.index,
+                    float(raw_score),
+                    reason,
+                    poses.get(candidate.smiles),
+                )
+            )
         result = _TaskResult(
             manifest.query_id,
             task_id,

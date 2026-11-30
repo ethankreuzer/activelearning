@@ -20,7 +20,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from activelearning.applications.molecules._subprocess import _run_subprocess
 from activelearning.applications.molecules.dock3_oracle import Dock3Oracle
-from activelearning.utils.types import Candidate, Observation
+from activelearning.utils.types import Candidate, DockingPose, Observation
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +79,7 @@ class _TaskObservation:
     index: int
     raw_score: float
     failure_reason: Optional[str]
+    mol2: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -250,6 +251,7 @@ def _write_task_result(path: Path, result: _TaskResult) -> None:
                         else None
                     ),
                     "failure_reason": observation.failure_reason,
+                    "mol2": observation.mol2,
                 }
                 for observation in result.observations
             ],
@@ -297,7 +299,10 @@ def _read_task_result(
             score = float(raw_score)
         if reason is not None and not isinstance(reason, str):
             raise ValueError(f"{path}: failure_reason must be a string or null")
-        observations.append(_TaskObservation(index, score, reason))
+        mol2 = row.get("mol2")
+        if mol2 is not None and not isinstance(mol2, str):
+            raise ValueError(f"{path}: mol2 must be a string or null")
+        observations.append(_TaskObservation(index, score, reason, mol2))
 
     indices = {observation.index for observation in observations}
     if indices != expected_indices:
@@ -406,6 +411,7 @@ def _read_manifest(path: Path) -> _Manifest:
         "pki_threshold",
         "hitrate_target",
         "warmup",
+        "save_poses",
     }
     if missing := required - oracle.keys():
         raise ValueError(f"{path}: oracle is missing {sorted(missing)}")
@@ -477,6 +483,7 @@ class SlurmDock3Oracle(Dock3Oracle):
         cxcalc_exe: str | Path | None = None,
         hitrate_target: str = "ampc",
         warmup: bool = True,
+        save_poses: bool = True,
         max_parallel_tasks: int | None = None,
         poll_interval: float = _MIN_POLL_INTERVAL,
         max_wait: float | None = _DEFAULT_MAX_WAIT,
@@ -545,6 +552,7 @@ class SlurmDock3Oracle(Dock3Oracle):
             cxcalc_exe=cxcalc_exe,
             num_workers=num_workers,
             hitrate_target=hitrate_target,
+            save_poses=save_poses,
             warmup=False,
         )
 
@@ -556,6 +564,7 @@ class SlurmDock3Oracle(Dock3Oracle):
 
     def query(self, candidates: Sequence[Candidate]) -> list[Observation]:
         """Submit one array and return observations in candidate order."""
+        self._query_poses = []
         candidate_list = list(candidates)
         if not candidate_list:
             return []
@@ -606,6 +615,8 @@ class SlurmDock3Oracle(Dock3Oracle):
             raise
 
         observations = self._build_observations(candidate_list, results)
+        # Taken before the query directory, which holds the poses, is removed.
+        self._query_poses = self._build_poses(task_candidates, results)
         self._log_summary(observations, len(chunks), results, infrastructure_failure)
         if infrastructure_failure:
             logger.warning("Retaining Slurm DOCK3 query artifacts at %s", query_dir)
@@ -639,6 +650,7 @@ class SlurmDock3Oracle(Dock3Oracle):
             "pki_threshold": self._pki_threshold,
             "hitrate_target": self._worker_hitrate_target,
             "warmup": self._worker_warmup,
+            "save_poses": self._save_poses,
         }
 
     def _write_query(
@@ -937,6 +949,23 @@ class SlurmDock3Oracle(Dock3Oracle):
                 )
             )
         return observations
+
+    @staticmethod
+    def _build_poses(
+        candidates: Sequence[_TaskCandidate],
+        results: Mapping[int, _TaskResult],
+    ) -> list[DockingPose]:
+        """Collect the workers' poses in candidate order."""
+        rows = {
+            observation.index: observation
+            for result in results.values()
+            for observation in result.observations
+        }
+        return [
+            DockingPose(candidate.smiles, candidate.fidelity, row.raw_score, row.mol2)
+            for candidate in candidates
+            if (row := rows[candidate.index]).mol2 is not None
+        ]
 
     def _log_summary(
         self,

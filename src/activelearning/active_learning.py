@@ -396,6 +396,7 @@ def active_learning(
             # queried again, least of all the ones that failed.
             attempted_candidates.extend(selected_samples)
             _validate_oracle_results(selected_samples, new_observations)
+            _save_docking_poses(oracle, run_writer, num_rounds + 1)
 
             # The measurements themselves, written before anything else can
             # fail: docking is most of a round's wall time and cannot be redone
@@ -644,6 +645,24 @@ def _start_run_logging(
             },
         }
     )
+
+
+def _save_docking_poses(
+    oracle: Oracle, run_writer: RunWriter | None, round_index: int
+) -> None:
+    """Persist the round's docked poses, if the oracle and writer keep any.
+
+    A failure is logged rather than raised: it must not discard the round's
+    docking results, which have not been used yet.
+    """
+    try:
+        poses = oracle.drain_query_poses()
+        if run_writer is not None:
+            run_writer.record_poses(round_index, poses)
+    except Exception:
+        _logger.warning(
+            "Could not save the docked poses of round %d.", round_index, exc_info=True
+        )
 
 
 def _validate_oracle_results(

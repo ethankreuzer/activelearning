@@ -39,6 +39,28 @@ class Candidate:
 
 
 @dataclass(frozen=True)
+class DockingPose:
+    """The docked pose(s) of one queried molecule.
+
+    Attributes
+    ----------
+    smiles : str
+        The molecule that was docked.
+    fidelity : int
+        Fidelity level it was queried at.
+    raw_score : float
+        Raw DOCK3 total score; ``NaN`` if no score could be parsed.
+    mol2 : str
+        Decompressed MOL2 text exactly as dock64 wrote it.
+    """
+
+    smiles: str
+    fidelity: int
+    raw_score: float
+    mol2: str
+
+
+@dataclass(frozen=True)
 class Observation:
     """Represents an observed (x, y) pair at a fidelity level.
 

@@ -2,7 +2,7 @@ from collections import defaultdict
 from typing import Callable, Sequence, TypeVar
 
 from activelearning.oracle.oracle import Oracle
-from activelearning.utils.types import Candidate, Observation
+from activelearning.utils.types import Candidate, DockingPose, Observation
 
 T = TypeVar("T")
 
@@ -191,6 +191,12 @@ class CompositeOracle(Oracle):
             Cheapest single-query cost among all sub-oracles.
         """
         return min(oracle.get_min_query_cost() for oracle in self._sub_oracles)
+
+    def drain_query_poses(self) -> list[DockingPose]:
+        """Return and clear every sub-oracle's poses, grouped by sub-oracle."""
+        return [
+            pose for oracle in self._sub_oracles for pose in oracle.drain_query_poses()
+        ]
 
     def query(self, candidates: Sequence[Candidate]) -> Sequence[Observation]:
         """Query sub-oracles for labels, routing by fidelity.

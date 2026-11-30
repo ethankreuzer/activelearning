@@ -1,6 +1,7 @@
 """Durable monitoring sinks for structured active-learning run outputs."""
 
 import csv
+import gzip
 import json
 import logging
 import math
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from activelearning.monitoring.keys import validate_log_key
 from activelearning.selector.selector import SelectionScores
-from activelearning.utils.types import Candidate, Observation
+from activelearning.utils.types import Candidate, DockingPose, Observation
 
 _logger = logging.getLogger(__name__)
 
@@ -130,6 +131,9 @@ class RunWriter(ABC):
         figures : Mapping[str, Figure] | None, optional
             Diagnostic figures keyed by their stable metric namespace.
         """
+
+    def record_poses(self, round_index: int, poses: Sequence[DockingPose]) -> None:
+        """Persist one round's docked poses. A no-op unless a writer stores them."""
 
     def record_stage(
         self,
@@ -313,6 +317,34 @@ class JSONLinesRunWriter(RunWriter):
             observations=record.valid_observations,
             cumulative_cost=record.cumulative_cost,
         )
+
+    def record_poses(self, round_index: int, poses: Sequence[DockingPose]) -> None:
+        """Write one round's docked poses as a single gzipped MOL2 file.
+
+        Every ligand is built under the same name, so each pose is preceded by
+        MOL2 comment lines giving the SMILES, fidelity and score it belongs to.
+        """
+        if not poses:
+            return
+        path = (
+            self.output_dir
+            / "artifacts"
+            / "oracle"
+            / "general"
+            / f"round_{round_index:04d}"
+            / "docked_poses.mol2.gz"
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.tmp")
+        with gzip.open(temporary, "wt", encoding="utf-8") as handle:
+            for pose in poses:
+                handle.write(
+                    f"########## AL_SMILES: {pose.smiles}\n"
+                    f"########## AL_FIDELITY: {pose.fidelity}\n"
+                    f"########## AL_RAW_SCORE: {pose.raw_score}\n"
+                )
+                handle.write(pose.mol2.rstrip("\n") + "\n")
+        os.replace(temporary, path)
 
     def record_stage(
         self,

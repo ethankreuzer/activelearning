@@ -318,6 +318,10 @@ class Dock3OracleConfig(BaseModel):
         Whether to probe the docking environment during construction.  Leave
         enabled in production: the probe must run single-threaded before any
         parallel ligbuild call.
+    save_poses : bool
+        Whether to keep every docked pose, written by the run writer as one
+        gzipped MOL2 file per round.  Raises INDOCK's ``mol2_score_maximum`` in
+        the per-molecule copy so no pose is filtered out.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -341,6 +345,7 @@ class Dock3OracleConfig(BaseModel):
     cxcalc_exe: str | None = None
     num_workers: int | None = Field(default=None, ge=1)
     warmup: bool = True
+    save_poses: bool = True
 
     @model_validator(mode="after")
     def validate_single_fidelity(self) -> "Dock3OracleConfig":
@@ -391,6 +396,7 @@ class Dock3OracleConfig(BaseModel):
             pki_threshold=self.pki_threshold,
             hitrate_target=self.hitrate_target,
             warmup=self.warmup,
+            save_poses=self.save_poses,
         )
 
 
@@ -430,6 +436,7 @@ class SlurmDock3OracleConfig(Dock3OracleConfig):
             pki_threshold=self.pki_threshold,
             hitrate_target=self.hitrate_target,
             warmup=self.warmup,
+            save_poses=self.save_poses,
             shared_work_dir=self.shared_work_dir,
             num_array_tasks=self.num_array_tasks,
             max_parallel_tasks=self.max_parallel_tasks,
