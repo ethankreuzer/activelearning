@@ -11,6 +11,7 @@ from typing import Any
 
 import gpytorch
 import torch
+from matplotlib.figure import Figure
 from torch import Tensor
 from botorch.models.model import Model
 from botorch.models.utils.gpytorch_modules import (
@@ -27,6 +28,12 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 from activelearning.runtime import RuntimeContext
 from activelearning.surrogate.botorch_surrogate import BoTorchGPSurrogate
 from activelearning.surrogate.encoder import FixedEncoder
+from activelearning.surrogate.fit_files import (
+    write_features,
+    write_rows,
+    write_state,
+)
+from activelearning.surrogate.gp_hyperparameters import gp_hyperparameters
 from activelearning.surrogate.inducing_init import (
     DEFAULT_STRATA_FRACTIONS,
     DEFAULT_STRATA_QUANTILES,
@@ -38,6 +45,10 @@ from activelearning.surrogate.inducing_init import (
 from activelearning.surrogate.objectives import (
     build_variational_objective,
     resolve_variational_objective,
+)
+from activelearning.surrogate.resolved_settings import (
+    describe_variational_gp,
+    initial_variational_hyperparameters,
 )
 from activelearning.utils.types import Candidate, Observation
 
@@ -61,6 +72,10 @@ LR_SCHEDULES = ("constant", "cosine")
 #: Features whose training range is below this are left unscaled, as BoTorch's
 #: ``Normalize`` leaves them.
 _MIN_INPUT_RANGE = 1e-8
+
+#: Fixed settings of the training loop, which no config field sets.
+_TRAINING_CHOLESKY_JITTER = 1e-1
+_GRADIENT_CLIP_NORM = 1.0
 
 
 def _matern_kernel(
@@ -265,6 +280,7 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
         prior_mean: float | None = None,
         scale_inputs: bool = False,
         state_path: Path | str | None = None,
+        checkpoint_dir: Path | str | None = None,
     ) -> None:
         """Initialize a fixed-feature variational GP surrogate.
 
@@ -327,6 +343,10 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
             rows' range, as BoTorch's ``Normalize`` does. Callers still pass and
             receive unscaled features; the scaling is applied inside the model.
             The inducing points live in the scaled space.
+        checkpoint_dir : Path or str, optional
+            Directory receiving, per fit, the training rows, fitted state and
+            training features (see :mod:`activelearning.surrogate.fit_files`).
+            ``None`` writes none of them.
         state_path : Path or str, optional
             A ``surrogate_state.pt`` from an earlier fit of this same
             configuration and training set, restored in place of every fit, as
@@ -405,6 +425,10 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
             optimize_hyperparameters=False,
             is_multi_fidelity=is_multi_fidelity,
         )
+        self._checkpoint_dir = None if checkpoint_dir is None else Path(checkpoint_dir)
+        self._fit_count = 0
+        self._pending_features: torch.Tensor | None = None
+        self._initial_hyperparameters: dict[str, Any] = {}
 
     def set_epoch_callback(self, callback: EpochCallback | None) -> None:
         """Install a monitoring callback invoked at the end of every training epoch.
@@ -489,6 +513,22 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
         observation_list = list(observations)
         if not observation_list:
             return
+        # Consumed here so they cannot leak into a later fit.
+        saved_features, self._pending_features = self._pending_features, None
+        # A restore is not a new fit, so it writes nothing.
+        record_fit = (
+            self._checkpoint_dir is not None
+            and self._pending_state_dict is None
+            and self._state_path is None
+        )
+        if record_fit:
+            assert self._checkpoint_dir is not None
+            write_rows(
+                self._checkpoint_dir,
+                self._fit_count,
+                observation_list,
+                range(len(observation_list)),
+            )
         if (
             self._state_path is not None
             and self._pending_state_dict is None
@@ -504,9 +544,19 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
 
         _synchronize_profile_device(self._training_device)
         encoding_started = time.perf_counter()
-        self._train_X = self._encode_items(
-            observation_list, device=self._training_device
-        )
+        if saved_features is None:
+            self._train_X = self._encode_items(
+                observation_list, device=self._training_device
+            )
+        else:
+            if saved_features.shape[0] != len(observation_list):
+                raise ValueError(
+                    f"{saved_features.shape[0]} saved feature rows for "
+                    f"{len(observation_list)} observations."
+                )
+            self._train_X = saved_features.to(
+                device=self._training_device, dtype=self.dtype
+            )
         _synchronize_profile_device(self._training_device)
         self._fit_profiling["profiling/surrogate/encoder_features_s"] = (
             time.perf_counter() - encoding_started
@@ -527,6 +577,8 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
         self._apply_runtime_context()
         if not self._noise_prior:
             self._remove_noise_prior()
+        # Read now, before training or a loaded state moves them.
+        self._initial_hyperparameters = initial_variational_hyperparameters(self)
         if warm_start is not None:
             state_dict, trainable = warm_start
             self.load_state_dict(state_dict)
@@ -540,11 +592,26 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
             self.load_state_dict(pending_state)
         else:
             self._train_variational_gp(len(observation_list))
+        if record_fit:
+            assert self._checkpoint_dir is not None
+            write_state(self._checkpoint_dir, self._fit_count, self.get_state_dict())
+            write_features(self._checkpoint_dir, self._fit_count, self._train_X)
+            self._fit_count += 1
+
+    def set_first_fit_index(self, index: int) -> None:
+        """Number the saved fits from ``index``, before the first fit.
+
+        For a surrogate that takes over partway through a run, so its files
+        continue the numbering instead of overwriting earlier fits.
+        """
+        self._fit_count = index
 
     def restore(
         self,
         observations: Iterable[Observation],
         state_dict: dict[str, torch.Tensor],
+        *,
+        train_features: torch.Tensor | None = None,
     ) -> None:
         """Rebuild a fitted surrogate from its observations and saved state.
 
@@ -558,12 +625,16 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
             The observations the saved surrogate was fitted to.
         state_dict : dict[str, torch.Tensor]
             The state returned by :meth:`get_state_dict` after that fit.
+        train_features : torch.Tensor, optional
+            The unscaled features the fit was built on, row for row with
+            ``observations``. ``None`` encodes the observations again.
         """
         observation_list = list(observations)
         if not observation_list:
             raise ValueError("Cannot restore a surrogate without observations.")
         self._warm_start = None
         self._pending_state_dict = state_dict
+        self._pending_features = train_features
         self.fit(observation_list)
 
     def _fit_input_scaling(self) -> None:
@@ -597,6 +668,47 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
                 parameter.requires_grad_(
                     name.rsplit(".", 1)[-1] in _VARIANCE_ONLY_PARAMETERS
                 )
+
+    def get_resolved_settings(self) -> dict[str, Any]:
+        """Return what the built GP computes with, beyond its config.
+
+        Returns
+        -------
+        dict[str, Any]
+            See :func:`~activelearning.surrogate.resolved_settings.describe_variational_gp`.
+            Empty before the model is built.
+        """
+        if self._gp_model is None:
+            return {}
+        return describe_variational_gp(
+            self,
+            training_cholesky_jitter=_TRAINING_CHOLESKY_JITTER,
+            gradient_clip_norm=_GRADIENT_CLIP_NORM,
+            min_input_range=_MIN_INPUT_RANGE,
+        )
+
+    def drain_round_diagnostics(
+        self,
+        *,
+        include_figures: bool,
+        max_points: int,
+    ) -> tuple[dict[str, int | float], dict[str, Figure]]:
+        """Report what this round's fit learned.
+
+        The metric names are the exact GP's, so each hyperparameter is one series
+        across a switch from that model and comparable between runs.
+
+        Returns
+        -------
+        tuple[dict[str, int | float], dict[str, Figure]]
+            The learned hyperparameters, and no figures. Empty before the first
+            fit.
+        """
+        del include_figures, max_points
+        return {
+            f"surrogate/fixed_feature_gp/hyperparameters/{key}": value
+            for key, value in gp_hyperparameters(self).items()
+        }, {}
 
     def updates_from_latest(self) -> bool:
         """Return false because the model is rebuilt from all observations."""
@@ -719,14 +831,19 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
         return self._train_X.to(device=self.device, dtype=self.dtype)
 
     def predict(self, candidates: Iterable[Candidate]) -> dict[str, Any]:
-        """Predict means and standard deviations on the original target scale."""
+        """Predict means and standard deviations on the original target scale.
+
+        ``std`` is the latent one, without observation noise, as every BoTorch
+        surrogate's ``predict`` reports and as the acquisition sees.
+        :meth:`predict_encoded` gives the total one.
+        """
         if self._gp_model is None or self._likelihood is None:
             raise RuntimeError("Surrogate has not been fitted yet.")
         encoded = self._to_model_inputs(self.encode_candidates(candidates))
         self._gp_model.eval()
         self._likelihood.eval()
         with torch.no_grad():
-            prediction = self._likelihood(self._gp_model(encoded))
+            prediction = self._gp_model(encoded)
         mean = prediction.mean * self._y_std + self._y_mean
         std = prediction.variance.sqrt() * self._y_std
         return {
@@ -873,7 +990,7 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
                     device=self.device, dtype=self.dtype
                 )
                 standardized = (chunk_targets - self._y_mean) / self._y_std
-                with gpytorch.settings.cholesky_jitter(1e-1):
+                with gpytorch.settings.cholesky_jitter(_TRAINING_CHOLESKY_JITTER):
                     loss = -objective(
                         self._gp_model(self._to_model_inputs(chunk)), standardized
                     )
@@ -1131,10 +1248,12 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
                 self._gp_model.train()
                 self._likelihood.train()
                 optimizer.zero_grad()
-                with gpytorch.settings.cholesky_jitter(1e-1):
+                with gpytorch.settings.cholesky_jitter(_TRAINING_CHOLESKY_JITTER):
                     loss = -objective(self._gp_model(train_inputs), targets)
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(parameters, max_norm=1.0)
+                torch.nn.utils.clip_grad_norm_(
+                    parameters, max_norm=_GRADIENT_CLIP_NORM
+                )
                 optimizer.step()
                 self._advance_lr(optimizer, scheduler)
                 if self._epoch_callback is not None:
@@ -1167,13 +1286,15 @@ class VariationalGPSurrogate(BoTorchGPSurrogate):
                         dtype=self.dtype,
                     )
                     optimizer.zero_grad()
-                    with gpytorch.settings.cholesky_jitter(1e-1):
+                    with gpytorch.settings.cholesky_jitter(_TRAINING_CHOLESKY_JITTER):
                         loss = -objective(
                             self._gp_model(batch_x),
                             batch_targets,
                         )
                     loss.backward()
-                    torch.nn.utils.clip_grad_norm_(parameters, max_norm=1.0)
+                    torch.nn.utils.clip_grad_norm_(
+                        parameters, max_norm=_GRADIENT_CLIP_NORM
+                    )
                     optimizer.step()
                     self._advance_lr(optimizer, scheduler)
                     # The last batch of an epoch is short, so weight by its real size.

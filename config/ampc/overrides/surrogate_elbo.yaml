@@ -1,0 +1,28 @@
+# ELBO sparse variational GP, fitted on the whole archive every round
+# (FINAL_GPs.md section 3). Pass after subset_fixed_gp.yaml and
+# null_surrogate.yaml.
+surrogate:
+  type: VariationalGPSurrogate
+  encoder:
+    type: FeatureStoreFixedEncoder
+    store_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.npy
+    smiles_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.smiles.txt
+    inner: {type: MiniMolAmpcSmilesFixedEncoder, checkpoint_path: minimol_ampc_encoder/model/final.pt, package_path: minimol_ampc_encoder, device: cuda, batch_size: 64, cache_size: 4096}
+    extra_stores:
+    - {store_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.npy, smiles_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.smiles.txt}
+    - {store_path: cache/ampc/exact_dkl_top_n/ampc_val_screen_232k.npy, smiles_path: cache/ampc/exact_dkl_top_n/ampc_val_screen_232k.smiles.txt}
+  training_params: {epochs: 2000, lr: 0.003, batch_size: 4096, lr_schedule: cosine, lr_min: 0.0001, variational_objective: VariationalELBO}
+  num_inducing: 1024
+  inducing_init: random
+  inducing_init_seed: 0
+  ard: false
+  lengthscale_prior: true
+  noise_prior: true
+  scale_inputs: true
+  standardize_outputs: true
+  prior_mean: 0.004286418936043844
+  checkpoint_dir: outputs/ampc/single_fidelity_al/${run_name}/training_subsets
+
+sampler:
+  reward_calibration:
+    k: 300

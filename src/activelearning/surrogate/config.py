@@ -20,6 +20,7 @@ from typing import (
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     ImportString,
     PrivateAttr,
@@ -424,12 +425,12 @@ class SubsetFixedFeatureGPSurrogateConfig(FixedFeatureGPSurrogateConfig):
             )
         return self
 
-    def build(self) -> Surrogate:
+    def build(self, encoder: Any = None) -> Surrogate:
         """Build the subset fixed-feature GP surrogate."""
         from activelearning.surrogate.subset_gp import SubsetFixedFeatureGPSurrogate
 
         return SubsetFixedFeatureGPSurrogate(
-            encoder=self.encoder.build(),
+            encoder=self.encoder.build() if encoder is None else encoder,
             selector=self.training_subset.build(),
             subset_dir=self.subset_dir,
             ard=self.ard,
@@ -513,6 +514,9 @@ class VariationalGPSurrogateConfig(BaseModel):
     # A saved fit restored in place of every fit, as for
     # FixedFeatureGPSurrogateConfig.state_path; one round only.
     state_path: Path | None = None
+    # Per fit, the training rows, fitted state and features, so any round's GP
+    # can be reloaded. ``null`` writes nothing.
+    checkpoint_dir: Path | None = None
     _is_multi_fidelity: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
@@ -549,12 +553,12 @@ class VariationalGPSurrogateConfig(BaseModel):
         resolved._is_multi_fidelity = is_multi_fidelity
         return resolved
 
-    def build(self) -> Surrogate:
+    def build(self, encoder: Any = None) -> Surrogate:
         """Build the fixed-feature variational GP surrogate."""
         from activelearning.surrogate.variational_gp import VariationalGPSurrogate
 
         return VariationalGPSurrogate(
-            encoder=self.encoder.build(),
+            encoder=self.encoder.build() if encoder is None else encoder,
             training_params=self.training_params,
             is_multi_fidelity=self.is_multi_fidelity,
             target_fidelity=self.target_fidelity,
@@ -572,6 +576,70 @@ class VariationalGPSurrogateConfig(BaseModel):
             prior_mean=self.prior_mean,
             scale_inputs=self.scale_inputs,
             state_path=self.state_path,
+            checkpoint_dir=self.checkpoint_dir,
+        )
+
+
+class SwitchingSurrogateConfig(BaseModel):
+    """Exact GP while the archive is small enough, then a variational GP.
+
+    Parameters
+    ----------
+    switch_above : int
+        Largest archive the exact GP is fitted on. The first fit with more rows,
+        and every later one, uses the variational GP on the whole archive.
+    initial : SubsetFixedFeatureGPSurrogateConfig
+        The exact GP. Its training-subset size must be at least
+        ``switch_above``, so it never subsets.
+    switched : VariationalGPSurrogateConfig
+        The variational GP. It must use the same encoder.
+    initial_reward_k, switched_reward_k : float
+        ``sampler.reward_calibration.k`` under each model; they replace the
+        sampler's configured value.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["SwitchingSurrogate"] = "SwitchingSurrogate"
+    switch_above: int = Field(ge=1)
+    initial: SubsetFixedFeatureGPSurrogateConfig
+    switched: VariationalGPSurrogateConfig
+    initial_reward_k: float = Field(gt=1.0)
+    switched_reward_k: float = Field(gt=1.0)
+
+    @model_validator(mode="after")
+    def _validate_phases(self) -> "SwitchingSurrogateConfig":
+        """Reject a pair that would subset, restore or encode differently."""
+        selector = self.initial.training_subset
+        limit = getattr(selector, "size", None) or getattr(selector, "max_size", None)
+        if limit is not None and limit < self.switch_above:
+            raise ValueError(
+                f"initial.training_subset allows {limit} rows but switch_above is "
+                f"{self.switch_above}: the exact GP would subset or stop before "
+                "the switch."
+            )
+        if self.switched.state_path is not None:
+            raise ValueError("switched.state_path is not supported: it skips fitting.")
+        if self.initial.encoder != self.switched.encoder:
+            raise ValueError("initial and switched must use the same encoder.")
+        return self
+
+    @property
+    def encoder(self) -> Any:
+        """The encoder both models share, for component compatibility checks."""
+        return self.initial.encoder
+
+    def build(self) -> Surrogate:
+        """Build both models around one shared encoder."""
+        from activelearning.surrogate.switching import SwitchingSurrogate
+
+        encoder = self.initial.encoder.build()
+        return SwitchingSurrogate(
+            self.initial.build(encoder=encoder),
+            self.switched.build(encoder=encoder),
+            switch_above=self.switch_above,
+            initial_reward_k=self.initial_reward_k,
+            switched_reward_k=self.switched_reward_k,
         )
 
 
@@ -584,6 +652,7 @@ SurrogateConfig = Annotated[
         ExactDKLSurrogateConfig,
         VariationalDKLSurrogateConfig,
         VariationalGPSurrogateConfig,
+        SwitchingSurrogateConfig,
     ],
     Field(discriminator="type"),
 ]

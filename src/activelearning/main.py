@@ -340,6 +340,10 @@ def _effective_config(cfg: Any) -> dict[str, Any]:
     if isinstance(sampler, dict) and sampler.get("reward_calibration"):
         sampler["beta"] = _CALIBRATED_EACH_ROUND
         sampler["log_score_floor"] = _CALIBRATED_EACH_ROUND
+        surrogate = effective.get("surrogate") or {}
+        if surrogate.get("type") == "SwitchingSurrogate":
+            # The surrogate's two values replace this one.
+            sampler["reward_calibration"]["k"] = "set by the active surrogate"
     return effective
 
 

@@ -1,0 +1,5 @@
+# Empties the surrogate node so the next override file REPLACES it. OmegaConf
+# merges mappings, which would otherwise leave the ExactGP's keys beside the new
+# type. Pass between the base config and surrogate_elbo.yaml or
+# surrogate_switching.yaml.
+surrogate: null

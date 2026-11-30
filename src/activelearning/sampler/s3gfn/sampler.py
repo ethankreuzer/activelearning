@@ -20,7 +20,7 @@ import math
 import random
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Literal, Sequence
 
 import torch
@@ -856,6 +856,18 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             elapsed,
         )
         return scale
+
+    def set_reward_calibration_k(self, k: float) -> None:
+        """Use ``k`` for the reward calibration from the next round on.
+
+        Raises
+        ------
+        ValueError
+            If the sampler does not calibrate its reward.
+        """
+        if self.reward_calibration is None:
+            raise ValueError("The sampler has no reward calibration to set K on.")
+        self.reward_calibration = replace(self.reward_calibration, k=float(k))
 
     def _validate_acquisition(self, acquisition: Any | None) -> None:
         """Validate the singleton-scoring acquisition contract."""

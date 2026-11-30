@@ -14,7 +14,6 @@ from __future__ import annotations
 import csv
 import logging
 import math
-import os
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -25,6 +24,14 @@ import torch
 from matplotlib.figure import Figure
 
 from activelearning.surrogate.encoder import FixedEncoder
+from activelearning.surrogate.fit_files import (
+    FEATURES_FILE_TEMPLATE,
+    STATE_FILE_TEMPLATE,
+    SUBSET_FILE_TEMPLATE,
+    write_features,
+    write_rows,
+    write_state,
+)
 from activelearning.surrogate.fixed_feature_gp import FixedFeatureGPSurrogate
 from activelearning.surrogate.training_subset import (
     TrainingSubset,
@@ -33,23 +40,6 @@ from activelearning.surrogate.training_subset import (
 from activelearning.utils.types import DEFAULT_FIDELITY, Observation
 
 _logger = logging.getLogger(__name__)
-
-#: Name of the per-fit training-set CSV, formatted with the fit index.
-SUBSET_FILE_TEMPLATE = "training_subset_fit_{index:04d}.csv"
-
-#: Name of the per-fit GP state file, formatted with the fit index. Written
-#: beside the subset CSV of the SAME index, because an exact GP's state dict
-#: carries hyperparameters and transforms but not the data it conditions on:
-#: with the features below, these reconstruct a round's surrogate. See
-#: :func:`load_fit`.
-STATE_FILE_TEMPLATE = "gp_state_fit_{index:04d}.pt"
-
-#: Name of the per-fit training-feature matrix, formatted with the fit index:
-#: the model inputs the fit was built on, row for row with the subset CSV of the
-#: same index. Saved rather than re-encoded because molecules outside the
-#: feature store are encoded live and not kept, and encoding them again need not
-#: return the same numbers (job 24138828 compared two clusters).
-FEATURES_FILE_TEMPLATE = "training_features_fit_{index:04d}.npy"
 
 
 def read_training_subset(path: Path) -> list[Observation]:
@@ -577,83 +567,23 @@ class SubsetFixedFeatureGPSurrogate(FixedFeatureGPSurrogate):
         return dict(self._fit_profiling)
 
     def _write_state(self, fit_index: int) -> None:
-        """Record this fit's GP state beside the training set it was fitted on.
-
-        Part of a recoverable round. The state dict holds the fitted
-        hyperparameters and the input and outcome transforms -- kilobytes,
-        against the hundreds of megabytes a round already writes. The data an
-        exact GP conditions on, which the state dict does not carry, is in the
-        CSV and the feature matrix of the same index. :func:`load_fit` reads
-        all three.
-
-        Tensors are moved to CPU so the file loads without the device it was
-        fitted on, and a failure here is warned about rather than raised: a
-        checkpoint that cannot be written must not end a run whose fit
-        succeeded, and every metric and figure of that round is already safe.
-        """
+        """Record this fit's GP state beside the training set it was fitted on."""
         assert self._subset_dir is not None
-        state = self.get_state_dict()
-        if state is None:
-            # fit() is the only caller and it has just fitted, so this means
-            # the model was not built -- worth a line rather than a silent skip.
-            _logger.warning("No GP state to record for fit %d.", fit_index)
-            return
-        path = self._subset_dir / STATE_FILE_TEMPLATE.format(index=fit_index)
-        try:
-            self._subset_dir.mkdir(parents=True, exist_ok=True)
-            torch.save(
-                {key: value.detach().cpu() for key, value in state.items()}, path
-            )
-        except Exception:
-            _logger.warning("Could not record GP state to %s.", path, exc_info=True)
+        write_state(self._subset_dir, fit_index, self.get_state_dict())
 
     def _write_features(self, fit_index: int) -> None:
-        """Record the model inputs this fit was built on.
-
-        The matrix itself, as the fit held it, row for row with the subset CSV
-        of the same index. Written for every fit in full, so one fit reloads
-        from its own three files without the feature store: 82 MB for 40,000
-        rows of 512 float32 features. Written under a temporary name and then
-        renamed, so a file that exists is complete. A failure is warned about
-        rather than raised, as for the state.
-        """
+        """Record the model inputs this fit was built on."""
         assert self._subset_dir is not None
-        path = self._subset_dir / FEATURES_FILE_TEMPLATE.format(index=fit_index)
-        temporary = path.with_name(f".{path.name}.tmp")
         try:
-            train_X, _ = self.get_train_data()
-            self._subset_dir.mkdir(parents=True, exist_ok=True)
-            with temporary.open("wb") as handle:
-                np.save(handle, train_X.detach().cpu().numpy(), allow_pickle=False)
-            os.replace(temporary, path)
+            features = self.get_train_data()[0]
         except Exception:
-            _logger.warning(
-                "Could not record training features to %s.", path, exc_info=True
-            )
-        finally:
-            temporary.unlink(missing_ok=True)
+            _logger.warning("No training features for fit %d.", fit_index)
+            return
+        write_features(self._subset_dir, fit_index, features)
 
     def _write_subset(
         self, archive: Sequence[Observation], subset: TrainingSubset
     ) -> None:
         """Record the chosen rows of this fit as a CSV."""
         assert self._subset_dir is not None
-        self._subset_dir.mkdir(parents=True, exist_ok=True)
-        # Features left here by an earlier run would pass for this fit's if its
-        # own were never written.
-        features = FEATURES_FILE_TEMPLATE.format(index=self._fit_count)
-        (self._subset_dir / features).unlink(missing_ok=True)
-        path = self._subset_dir / SUBSET_FILE_TEMPLATE.format(index=self._fit_count)
-        with path.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(["archive_index", "x", "fidelity", "y"])
-            for index in subset.indices:
-                observation = archive[index]
-                writer.writerow(
-                    [
-                        index,
-                        observation.x,
-                        "" if observation.fidelity is None else observation.fidelity,
-                        observation.y,
-                    ]
-                )
+        write_rows(self._subset_dir, self._fit_count, archive, subset.indices)

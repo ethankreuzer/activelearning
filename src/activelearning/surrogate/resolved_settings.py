@@ -1,4 +1,4 @@
-"""What a built fixed-feature GP computes with, read from its objects.
+"""What a built fixed-feature or variational GP computes with.
 
 The config names only what it lets a user set. The priors, the parameter bounds,
 the starting values, the optimizer's stopping rules and GPyTorch's numerical
@@ -20,6 +20,9 @@ import gpytorch
 import torch
 from botorch.models.utils.assorted import gpt_posterior_settings
 from botorch.models.utils.gpytorch_modules import MIN_INFERRED_NOISE_LEVEL
+from torch.optim import Adam
+
+from activelearning.surrogate.objectives import resolve_variational_objective
 
 #: Longer tensors, such as ARD lengthscales, are summarized.
 _MAX_LISTED_VALUES = 8
@@ -71,6 +74,179 @@ def describe_fixed_feature_gp(surrogate: Any) -> dict[str, Any]:
         "numerics": _numerics_record(surrogate),
         "encoder": _encoder_record(surrogate._encoder),
     }
+
+
+def describe_variational_gp(
+    surrogate: Any,
+    *,
+    training_cholesky_jitter: float,
+    gradient_clip_norm: float,
+    min_input_range: float,
+) -> dict[str, Any]:
+    """Return the settings of a built variational GP.
+
+    The entries shared with :func:`describe_fixed_feature_gp` have the same
+    names, so a switch between the two models records what changed. Nothing here
+    depends on the training rows, so refits record nothing new.
+
+    Parameters
+    ----------
+    surrogate : VariationalGPSurrogate
+        A surrogate whose model has been built.
+    training_cholesky_jitter : float
+        Cholesky jitter in force during the training steps.
+    gradient_clip_norm : float
+        Largest gradient norm of a training step.
+    min_input_range : float
+        Feature range below which input scaling leaves a feature unscaled.
+    """
+    gp = surrogate._gp_model
+    likelihood = surrogate._likelihood
+    training = surrogate._training
+    strategy = gp.variational_strategy
+    mean_constant = getattr(gp.mean_module, "raw_constant", None)
+    dtype = surrogate.dtype
+
+    likelihood_constraints = _constraint_records(likelihood, None)
+    noise_floor = surrogate._noise_floor
+    if noise_floor is not None:
+        # In the targets' standardized units, so it moves with the data.
+        for name, record in likelihood_constraints.items():
+            if name.endswith(_NOISE_CONSTRAINT):
+                record.pop("initial_value", None)
+                record["lower_bound"] = "noise_floor / (outcome std)^2" + (
+                    f", at least {MIN_INFERRED_NOISE_LEVEL}"
+                    if surrogate._noise_prior
+                    else ""
+                )
+
+    inducing: dict[str, Any] = {
+        "count": surrogate._num_inducing,
+        "initialization": surrogate._inducing_init,
+        "learned_locations": strategy.inducing_points.requires_grad,
+    }
+    if surrogate._inducing_init != "random":
+        inducing |= {
+            "strata_quantiles": list(surrogate._inducing_strata_quantiles),
+            "strata_fractions": list(surrogate._inducing_strata_fractions),
+            "seed": surrogate._inducing_init_seed,
+        }
+    if surrogate._inducing_init == "kmeans":
+        inducing["kmeans_max_rows"] = surrogate._inducing_kmeans_max_rows
+
+    adam = inspect.signature(Adam).parameters
+    return {
+        "surrogate_class": _qualified_name(type(surrogate)),
+        "model_class": _qualified_name(type(gp)),
+        "likelihood_class": _qualified_name(type(likelihood)),
+        "marginal_log_likelihood_class": resolve_variational_objective(training),
+        "variational": {
+            "strategy_class": _qualified_name(type(strategy)),
+            "distribution_class": _qualified_name(
+                type(strategy._variational_distribution)
+            ),
+            "inducing_points": inducing,
+        },
+        "mean": {
+            "class": _qualified_name(type(gp.mean_module)),
+            "fixed": (
+                None if mean_constant is None else not mean_constant.requires_grad
+            ),
+            "pinned_value_original_scale": surrogate._prior_mean,
+        },
+        "kernel": _kernel_record(gp.covar_module),
+        "priors": _prior_records(gp)
+        | {
+            f"likelihood.{name}": record
+            for name, record in _prior_records(likelihood).items()
+        },
+        "constraints": _constraint_records(gp, None)
+        | {
+            f"likelihood.{name}": record
+            for name, record in likelihood_constraints.items()
+        },
+        "noise_floor_variance_original_scale": noise_floor,
+        "initial_hyperparameters": surrogate._initial_hyperparameters,
+        "input_transform": (
+            {
+                "class": "per-feature min-max to [0, 1] over the training rows",
+                "min_range": min_input_range,
+            }
+            if surrogate._scale_inputs
+            else None
+        ),
+        "outcome_transform": (
+            {"class": "standardize to the training targets' mean and std"}
+            if surrogate._standardize_outputs
+            else None
+        ),
+        "fit": {
+            "optimizer": _qualified_name(Adam),
+            "optimizer_options": {
+                name: _plain(adam[name].default)
+                for name in ("betas", "eps", "weight_decay", "amsgrad")
+            },
+            "epochs": training.epochs,
+            "lr": training.lr,
+            "lr_schedule": getattr(training, "lr_schedule", "constant"),
+            "lr_min": getattr(training, "lr_min", 0.0),
+            "batch_size": getattr(training, "batch_size", None),
+            "gradient_clip_norm": gradient_clip_norm,
+            "shuffle_seed": surrogate.runtime_context.seed,
+            "state_path": _plain(
+                None
+                if surrogate._state_path is None
+                else str(surrogate._state_path)
+            ),
+        },
+        "numerics": {
+            "dtype": str(dtype),
+            "fit": _solver_switches()
+            | {
+                "cholesky_jitter": training_cholesky_jitter,
+                "cholesky_max_tries": gpytorch.settings.cholesky_max_tries.value(),
+                "variational_cholesky_jitter": (
+                    gpytorch.settings.variational_cholesky_jitter.value(dtype)
+                ),
+            },
+            "prediction": _solver_switches()
+            | {
+                "cholesky_jitter": gpytorch.settings.cholesky_jitter.value(dtype),
+                "cholesky_max_tries": gpytorch.settings.cholesky_max_tries.value(),
+                "variational_cholesky_jitter": (
+                    gpytorch.settings.variational_cholesky_jitter.value(dtype)
+                ),
+            },
+        },
+        "encoder": _encoder_record(surrogate._encoder),
+    }
+
+
+def initial_variational_hyperparameters(surrogate: Any) -> dict[str, Any]:
+    """Return the values a freshly built variational GP starts its fit from.
+
+    The variational parameters and inducing locations are drawn from the data, so
+    they are left out, as are a pinned mean and the noise under a floor, which
+    are in the targets' standardized units.
+
+    Parameters
+    ----------
+    surrogate : VariationalGPSurrogate
+        A surrogate whose model has been built and not yet fitted.
+    """
+    gp = surrogate._gp_model
+    kernel = gp.covar_module
+    values = {
+        "covar_module.outputscale": _numbers(kernel.outputscale),
+        "covar_module.base_kernel.lengthscale": _numbers(
+            kernel.base_kernel.lengthscale
+        ),
+    }
+    if surrogate._prior_mean is None:
+        values["mean_module.constant"] = _numbers(gp.mean_module.constant)
+    if surrogate._noise_floor is None:
+        values["likelihood.noise_covar.noise"] = _numbers(surrogate._likelihood.noise)
+    return values
 
 
 def _encoder_record(encoder: Any) -> dict[str, Any]:

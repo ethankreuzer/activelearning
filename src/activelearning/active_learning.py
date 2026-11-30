@@ -231,15 +231,21 @@ def active_learning(
                 with profile_operation(profiling, "surrogate/fit"):
                     surrogate.fit(observations)
             profiling.update(surrogate.get_fit_profiling())
+            # The model everything downstream of the fit works with.
+            fitted_surrogate = surrogate.active_surrogate()
+            reward_k = surrogate.reward_calibration_k()
+            if reward_k is not None:
+                # Not guarded: training against the wrong K would waste the round.
+                sampler.set_reward_calibration_k(reward_k)  # type: ignore[attr-defined]
             resolved_settings.record(
-                "surrogate", surrogate, round_index=num_rounds + 1
+                "surrogate", fitted_surrogate, round_index=num_rounds + 1
             )
             # The fit is done: its hyperparameters, the training set it chose
             # and how long it took are safe from here on.
             record_finished_stage(
                 stage="surrogate_fit",
                 component_name="surrogate",
-                component=surrogate,
+                component=fitted_surrogate,
                 metrics=dict(surrogate.get_fit_profiling()),
                 **stage_kwargs,
             )
@@ -247,9 +253,9 @@ def active_learning(
             # Only couple the acquisition to the surrogate once it has been fitted.
             # Before fitting, acquisition falls back to its unfitted behaviour (e.g.
             # returning zero scores), enabling random candidate selection on cold start.
-            if surrogate.is_fitted():
+            if fitted_surrogate.is_fitted():
                 with profile_operation(profiling, "acquisition/update"):
-                    acquisition.update(surrogate, observations)
+                    acquisition.update(fitted_surrogate, observations)
                 resolved_settings.record(
                     "acquisition", acquisition, round_index=num_rounds + 1
                 )
@@ -496,7 +502,7 @@ def active_learning(
             sampled_total_stds: list[float] | None = None
             if getattr(run_writer, "write_sample_scores", False):
                 with profile_operation(profiling, "surrogate/predict_pool"):
-                    pool_predictions = predict_pool(surrogate, proposed_samples)
+                    pool_predictions = predict_pool(fitted_surrogate, proposed_samples)
                 if pool_predictions is None:
                     _logger.warning(
                         "Round %d: the surrogate could not predict the sampled "
@@ -565,7 +571,7 @@ def active_learning(
                     surrogate_prequential_history,
                 ) = collect_round_diagnostics(
                     record=preliminary_record,
-                    surrogate=surrogate,
+                    surrogate=fitted_surrogate,
                     acquisition=acquisition,
                     sampler=sampler,
                     selector=selector,
@@ -605,7 +611,7 @@ def active_learning(
             enabled=diagnostics_enabled,
             max_points=diagnostics_config.max_points,
             dataset=dataset,
-            surrogate=surrogate,
+            surrogate=surrogate.active_surrogate(),
             acquisition=acquisition,
             sampler=sampler,
             selector=selector,

@@ -87,6 +87,21 @@ class Surrogate(ABC, ALRuntimeMixin):
         """Return profiling metrics from the most recent non-empty fit."""
         return {}
 
+    def active_surrogate(self) -> "Surrogate":
+        """Return the model that downstream components should use.
+
+        The loop hands this to the acquisition and diagnostics after each fit.
+        A surrogate that delegates to one of several models returns that model.
+        """
+        return self
+
+    def reward_calibration_k(self) -> float | None:
+        """Return the reward-calibration K this fit calls for, if any.
+
+        ``None`` leaves the sampler's configured K in place.
+        """
+        return None
+
     def is_fitted(self) -> bool:
         """Return whether the surrogate is ready to make predictions.
 

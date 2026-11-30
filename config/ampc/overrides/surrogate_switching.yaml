@@ -1,0 +1,62 @@
+# ExactGP while the archive has at most switch_above rows, then ELBO on the whole
+# archive for every later round, so no round ever fits a subset. `initial` is the
+# surrogate of subset_fixed_gp.yaml and `switched` that of surrogate_elbo.yaml;
+# tests/test_surrogate_switching.py checks they match. The reward K follows the
+# model in use and replaces sampler.reward_calibration.k.
+# Pass after subset_fixed_gp.yaml and null_surrogate.yaml.
+surrogate:
+  type: SwitchingSurrogate
+  switch_above: 40000
+  initial_reward_k: 250
+  switched_reward_k: 300
+  initial:
+    type: SubsetFixedFeatureGPSurrogate
+    encoder:
+      type: FeatureStoreFixedEncoder
+      store_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.npy
+      smiles_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.smiles.txt
+      inner: &id001 {type: MiniMolAmpcSmilesFixedEncoder, checkpoint_path: minimol_ampc_encoder/model/final.pt, package_path: minimol_ampc_encoder, device: cuda, batch_size: 64, cache_size: 4096}
+      extra_stores: &id002
+      - {store_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.npy, smiles_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.smiles.txt}
+      - {store_path: cache/ampc/exact_dkl_top_n/ampc_val_screen_232k.npy, smiles_path: cache/ampc/exact_dkl_top_n/ampc_val_screen_232k.smiles.txt}
+    training_subset:
+      type: StratifiedFPS
+      size: 40000
+      keep_above: 0.5247394203416823
+      refresh_band_edges: true
+      top_band_edge: 0.4389967546609654
+      quantiles: [50, 75, 90, 95, 99]
+      top_fraction: 0.05
+      band_fill: proportional
+      pool_multiple: [40, 40, 40, 15, 15, 15, 15]
+      seed: ${runtime.seed}
+    subset_dir: outputs/ampc/single_fidelity_al/${run_name}/training_subsets
+    ard: false
+    kernel: matern
+    outputscale: true
+    lengthscale_prior: true
+    prior_mean: 0.004286418936043844
+    constant_kernel: false
+    scale_inputs: true
+    standardize_outputs: true
+    accept_abnormal_lbfgsb: true
+    max_cholesky_size: 40000
+  switched:
+    type: VariationalGPSurrogate
+    encoder:
+      type: FeatureStoreFixedEncoder
+      store_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.npy
+      smiles_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.smiles.txt
+      inner: *id001
+      extra_stores: *id002
+    training_params: {epochs: 2000, lr: 0.003, batch_size: 4096, lr_schedule: cosine, lr_min: 0.0001, variational_objective: VariationalELBO}
+    num_inducing: 1024
+    inducing_init: random
+    inducing_init_seed: 0
+    ard: false
+    lengthscale_prior: true
+    noise_prior: true
+    scale_inputs: true
+    standardize_outputs: true
+    prior_mean: 0.004286418936043844
+    checkpoint_dir: outputs/ampc/single_fidelity_al/${run_name}/training_subsets

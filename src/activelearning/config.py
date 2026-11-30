@@ -506,6 +506,14 @@ def _validate_component_compatibility(
                 f"fitted surrogate, or clear state_path to fit each round "
                 f"(max_rounds is currently {max_rounds!r})."
             )
+    if (
+        getattr(surrogate, "type", None) == "SwitchingSurrogate"
+        and getattr(sampler, "reward_calibration", None) is None
+    ):
+        raise ValueError(
+            "SwitchingSurrogate sets the reward-calibration K for each model, so "
+            "sampler.reward_calibration must be configured."
+        )
     encoder_component = getattr(surrogate, "encoder", None)
     encoder_representation = _encoder_molecule_representation(encoder_component)
     oracle_representation = _extract_molecule_representation(oracle)
