@@ -18,11 +18,14 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import gpytorch
+import linear_operator.utils.lanczos
 import pytest
 import torch
 from omegaconf import OmegaConf
@@ -358,9 +361,67 @@ def test_surrogate_record_has_the_fit_and_numerical_defaults(
     assert {"ftol", "gtol", "maxiter", "maxls"} <= set(fit["optimizer_options"])
     numerics = settings["numerics"]
     assert numerics["fit"]["max_cholesky_size"] == 40_000
-    # The fit's threshold does not reach predictions, and the record says so.
-    assert numerics["prediction"]["max_cholesky_size"] != 40_000
     assert numerics["prediction"]["fast_pred_var"] is True
+    # Importing BoTorch turns GPyTorch's iterative methods off.
+    assert numerics["prediction"]["fast_computations"] == {
+        "solves": False,
+        "covar_root_decomposition": False,
+        "log_prob": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "iterative_on", [False, True], ids=["botorch-settings", "iterative-forced-on"]
+)
+def test_surrogate_record_names_the_solvers_that_run(
+    iterative_on: bool,
+    fitted_surrogate: SubsetFixedFeatureGPSurrogate,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Above the size limit, the record must match what is actually called.
+
+    The forced case is the control: it shows that the two spies do see the
+    iterative methods when they run.
+    """
+    called: set[str] = set()
+
+    def spy(module: Any, name: str) -> None:
+        original = getattr(module, name)
+
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            called.add(name)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, wrapper)
+
+    spy(linear_operator.utils, "linear_cg")
+    spy(linear_operator.utils.lanczos, "lanczos_tridiag")
+    switches = (
+        gpytorch.settings.fast_computations(
+            covar_root_decomposition=True, log_prob=True, solves=True
+        )
+        if iterative_on
+        else nullcontext()
+    )
+    features = fitted_surrogate.get_train_data()[0][:3]
+
+    # A limit below the eight training rows, as a real training set exceeds 4096.
+    with gpytorch.settings.max_cholesky_size(4), switches:
+        # Drop cached solves, so this prediction computes its own.
+        fitted_surrogate.get_model().prediction_strategy = None
+        fitted_surrogate.predict_encoded(features)
+        ran = set(called)
+        record = fitted_surrogate.get_resolved_settings()["numerics"]["prediction"]
+
+    assert ran == ({"linear_cg", "lanczos_tridiag"} if iterative_on else set())
+    if iterative_on:
+        assert record["mean_solve"] == "preconditioned conjugate gradients"
+        assert record["variance_method"].startswith("Lanczos (LOVE)")
+        assert {"eval_cg_tolerance", "max_root_decomposition_size"} <= set(record)
+    else:
+        assert record["mean_solve"] == "cholesky"
+        assert record["variance_method"] == "cholesky"
+        assert not {"eval_cg_tolerance", "max_root_decomposition_size"} & set(record)
 
 
 def _acquisition(

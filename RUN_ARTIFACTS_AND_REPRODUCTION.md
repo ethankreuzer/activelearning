@@ -384,8 +384,9 @@ config is silent on anything left to a default.
 - **`resolved_*`** holds library defaults and constants in the code: checkpoint
   and tokenizer revisions, the full generation config (including `top_k=50`),
   optimizer groups, replay buffers, calibration percentiles, kernel, priors,
-  bounds, starting values, L-BFGS-B stopping rules, the numerical settings for
-  fitting and for prediction (they differ), and the encoder's checkpoint hash.
+  bounds, starting values, L-BFGS-B stopping rules, the solvers used for fitting
+  and prediction with the switches that select them (BoTorch turns GPyTorch's
+  iterative ones off), and the encoder's checkpoint hash.
   Each appears when the object is first built. A later change adds
   `resolved_<component>_changed_round_NNNN` with the sections that changed. The
   run folder gets the same in

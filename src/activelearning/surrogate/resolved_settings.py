@@ -285,51 +285,85 @@ def _fit_record(surrogate: Any) -> dict[str, Any]:
     return record
 
 
+def _solver_switches() -> dict[str, Any]:
+    """Return the settings in force that choose between Cholesky and iteration.
+
+    An iterative method runs only if its ``fast_computations`` switch is on
+    *and* the matrix is larger than ``max_cholesky_size``. Importing BoTorch
+    turns all three switches off, so the size limit alone does not say what ran.
+    """
+    fast = gpytorch.settings.fast_computations
+    return {
+        "max_cholesky_size": gpytorch.settings.max_cholesky_size.value(),
+        "fast_computations": {
+            "solves": fast.solves.on(),
+            "covar_root_decomposition": fast.covar_root_decomposition.on(),
+            "log_prob": fast.log_prob.on(),
+        },
+    }
+
+
 def _numerics_record(surrogate: Any) -> dict[str, Any]:
     """Return how linear systems are solved while fitting and when predicting.
 
-    The surrogate's ``max_cholesky_size`` applies only inside its fit context.
-    Predictions run outside it, under GPyTorch's thresholds and the settings
-    BoTorch's ``posterior`` turns on, so the two are recorded separately, each
-    with the method those thresholds select for this training set.
+    The two are read separately, each under its own settings: the surrogate's
+    fit context, and the settings BoTorch's ``posterior`` adds. Each names the
+    method those settings select for this training set, and the options of an
+    iterative method appear only when one is selected.
     """
     train_size = int(surrogate._train_X.shape[0])
     dtype = surrogate._train_X.dtype
     settings = gpytorch.settings
 
-    with surrogate._fit_context():
-        threshold = settings.max_cholesky_size.value()
-        fit = {
-            "max_cholesky_size": threshold,
-            "solves": (
-                "cholesky"
-                if train_size <= threshold
-                else "iterative (conjugate gradients and Lanczos)"
-            ),
+    def cholesky_options() -> dict[str, Any]:
+        return {
             "cholesky_jitter": settings.cholesky_jitter.value(dtype),
             "cholesky_max_tries": settings.cholesky_max_tries.value(),
         }
 
+    with surrogate._fit_context():
+        fit = _solver_switches() | cholesky_options()
+        iterative = (
+            fit["fast_computations"]["log_prob"]
+            and train_size > fit["max_cholesky_size"]
+        )
+        fit["log_likelihood_method"] = (
+            "iterative (conjugate gradients and Lanczos)" if iterative else "cholesky"
+        )
+
     with gpt_posterior_settings():
-        threshold = settings.max_cholesky_size.value()
+        prediction = _solver_switches() | cholesky_options()
+        switches = prediction["fast_computations"]
+        above_limit = train_size > prediction["max_cholesky_size"]
+        conjugate_gradients = above_limit and switches["solves"]
+        mean_solve = (
+            "preconditioned conjugate gradients" if conjugate_gradients else "cholesky"
+        )
         fast_pred_var = settings.fast_pred_var.on()
-        rank = settings.max_root_decomposition_size.value()
-        exact = train_size <= threshold
-        mean_solve = "cholesky" if exact else "preconditioned conjugate gradients"
+        lanczos = (
+            fast_pred_var and above_limit and switches["covar_root_decomposition"]
+        )
         if not fast_pred_var:
             variance = mean_solve
+        elif lanczos:
+            rank = settings.max_root_decomposition_size.value()
+            variance = f"Lanczos (LOVE) of rank {rank}"
+            prediction["max_root_decomposition_size"] = rank
         else:
-            variance = "cholesky" if exact else f"Lanczos (LOVE) of rank {rank}"
-        prediction = {
-            "max_cholesky_size": threshold,
+            variance = "cholesky"
+        prediction |= {
             "fast_pred_var": fast_pred_var,
             "mean_solve": mean_solve,
             "variance_method": variance,
-            "max_root_decomposition_size": rank,
-            "eval_cg_tolerance": settings.eval_cg_tolerance.value(),
-            "max_cg_iterations": settings.max_cg_iterations.value(),
-            "max_preconditioner_size": settings.max_preconditioner_size.value(),
-            "min_preconditioning_size": settings.min_preconditioning_size.value(),
         }
+        if conjugate_gradients:
+            prediction |= {
+                "eval_cg_tolerance": settings.eval_cg_tolerance.value(),
+                "max_cg_iterations": settings.max_cg_iterations.value(),
+                "max_preconditioner_size": settings.max_preconditioner_size.value(),
+                "min_preconditioning_size": (
+                    settings.min_preconditioning_size.value()
+                ),
+            }
 
     return {"dtype": str(dtype), "fit": fit, "prediction": prediction}
