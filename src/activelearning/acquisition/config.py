@@ -16,6 +16,7 @@ from activelearning.acquisition.botorch.candidate_set import (
     TrainDataCandidateSetSpec,
 )
 from activelearning.acquisition.dummy_acquisition import DummyAcquisition
+from activelearning.acquisition.mc_ucb import MCDropoutUCB
 from activelearning.acquisition.botorch.botorch_analytic import (
     ExpectedImprovement,
     LogExpectedImprovement,
@@ -80,6 +81,18 @@ class DummyAcquisitionConfig(BaseModel):
 
     def build(self) -> Acquisition:
         return DummyAcquisition(beta=self.beta)
+
+
+class MCDropoutUCBConfig(BaseModel):
+    """``mean + kappa * std`` over the passes of an MC-dropout surrogate."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["MCDropoutUCB"] = "MCDropoutUCB"
+    kappa: float = Field(ge=0.0)
+
+    def build(self) -> Acquisition:
+        return MCDropoutUCB(kappa=self.kappa)
 
 
 class _BoTorchAcquisitionConfig(BaseModel):
@@ -282,6 +295,7 @@ class QMultiFidelityKnowledgeGradientConfig(_BoTorchAcquisitionConfig):
 AcquisitionConfig = Annotated[
     Union[
         DummyAcquisitionConfig,
+        MCDropoutUCBConfig,
         UpperConfidenceBoundConfig,
         ExpectedImprovementConfig,
         LogExpectedImprovementConfig,

@@ -38,18 +38,20 @@ if __name__ == "__main__":
     ap.add_argument("arms", nargs="*")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--chunk", type=int, default=4096)
+    ap.add_argument("--train-csv", type=Path, default=TRAIN_CSV, help="reference set, column SMILE")
+    ap.add_argument("--tag", default="", help="suffix of the output file, for another reference set")
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     arms = [Path(x) for x in a.arms] or sorted(ROOT.glob("kladder_*_steps5000"))
     print("device", dev, "arms", len(arms), flush=True)
     with Pool(4) as pool:
-        train = pd.read_csv(TRAIN_CSV)["SMILE"].tolist()
+        train = pd.read_csv(a.train_csv)["SMILE"].tolist()
         tf = pool.map(fp, train, chunksize=2000)
         assert all(f is not None for f in tf), "unparseable training SMILES"
         ref = np.stack(tf)
         print("train molecules", len(train), flush=True)
         for d in arms:
-            out = d / "pool_train_similarity_round_0001.npz"
+            out = d / f"pool_train_similarity{'_' + a.tag if a.tag else ''}_round_0001.npz"
             if a.limit is None and out.exists():
                 print("skip", d.name); continue
             if not (d / "generated_pool_round_0001.csv").exists():

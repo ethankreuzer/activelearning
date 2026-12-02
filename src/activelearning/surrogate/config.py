@@ -87,6 +87,40 @@ class DummyMeanSurrogateConfig(BaseModel):
         return DummyMeanSurrogate()
 
 
+class MCDropoutMiniMolSurrogateConfig(BaseModel):
+    """Configuration for the restored MC-dropout MiniMol surrogate.
+
+    ``state_path`` is a training checkpoint that is used as saved, so, as for the other
+    surrogates with a ``state_path``, a run is limited to one round. See
+    :class:`~activelearning.applications.molecules.mc_dropout_minimol.MCDropoutMiniMolSurrogate`
+    for the other fields.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["MCDropoutMiniMolSurrogate"] = "MCDropoutMiniMolSurrogate"
+    state_path: Path
+    package_path: Path
+    hitrate_params: Path
+    score_pprop_table: Path
+    hitrate_target: str = "ampc"
+    pki_threshold: float = 6.5
+    train_passes: int = Field(default=50, ge=2)
+    pool_passes: int = Field(default=100, ge=2)
+    copies: int = Field(default=10, ge=1)
+    batch_size: int = Field(default=64, ge=1)
+    noise_std: float | None = Field(default=None, ge=0.0)
+    pool_samples_path: str | None = None
+
+    def build(self) -> Surrogate:
+        """Build the surrogate; the checkpoint is loaded on first use."""
+        from activelearning.applications.molecules.mc_dropout_minimol import (
+            MCDropoutMiniMolSurrogate,
+        )
+
+        return MCDropoutMiniMolSurrogate(**self.model_dump(exclude={"type"}))
+
+
 class BoTorchGPSurrogateConfig(BaseModel):
     """Configuration for the numeric-input BoTorch Gaussian process surrogate.
 
@@ -578,6 +612,7 @@ class VariationalGPSurrogateConfig(BaseModel):
 SurrogateConfig = Annotated[
     Union[
         DummyMeanSurrogateConfig,
+        MCDropoutMiniMolSurrogateConfig,
         BoTorchGPSurrogateConfig,
         FixedFeatureGPSurrogateConfig,
         SubsetFixedFeatureGPSurrogateConfig,
