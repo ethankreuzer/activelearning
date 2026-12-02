@@ -12,7 +12,7 @@
 #SBATCH --partition=main
 #SBATCH --gres=gpu:a100l:1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=32G
+#SBATCH --mem=24G
 #SBATCH --time=12:00:00
 #SBATCH --job-name=ampc_k_ladder_minimol
 #SBATCH --output=slurm_logs/ampc_k_ladder_minimol_%j.out
