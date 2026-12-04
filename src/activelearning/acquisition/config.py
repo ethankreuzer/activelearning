@@ -16,6 +16,7 @@ from activelearning.acquisition.botorch.candidate_set import (
     TrainDataCandidateSetSpec,
 )
 from activelearning.acquisition.dummy_acquisition import DummyAcquisition
+from activelearning.acquisition.mc_pprop_ucb import MCDropoutPPropUCB
 from activelearning.acquisition.mc_ucb import MCDropoutUCB
 from activelearning.acquisition.botorch.botorch_analytic import (
     ExpectedImprovement,
@@ -93,6 +94,18 @@ class MCDropoutUCBConfig(BaseModel):
 
     def build(self) -> Acquisition:
         return MCDropoutUCB(kappa=self.kappa)
+
+
+class MCDropoutPPropUCBConfig(BaseModel):
+    """``g(mean + kappa * std)`` with the moments taken on the pProp scale."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["MCDropoutPPropUCB"] = "MCDropoutPPropUCB"
+    kappa: float = Field(ge=0.0)
+
+    def build(self) -> Acquisition:
+        return MCDropoutPPropUCB(kappa=self.kappa)
 
 
 class _BoTorchAcquisitionConfig(BaseModel):
@@ -296,6 +309,7 @@ AcquisitionConfig = Annotated[
     Union[
         DummyAcquisitionConfig,
         MCDropoutUCBConfig,
+        MCDropoutPPropUCBConfig,
         UpperConfidenceBoundConfig,
         ExpectedImprovementConfig,
         LogExpectedImprovementConfig,

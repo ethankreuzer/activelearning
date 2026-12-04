@@ -5,6 +5,10 @@
 #   sbatch jobs/k_ladder_minimol_mila.sh <kappa> <K> <seed> [extra overrides...]
 #   DRY_RUN=1 bash jobs/k_ladder_minimol_mila.sh 10 100 42
 #   SMOKE=1 sbatch jobs/k_ladder_minimol_mila.sh 10 100 42   # 100 steps, 2,000-molecule pool
+#   DESALT=1 sbatch jobs/k_ladder_minimol_mila.sh 10 100 42  # keep the largest fragment
+#
+# DESALT=1 turns on sampler.desalt_largest_fragment, as in jobs/k_ladder_mila.sh. Such an arm is
+# named kladder_minimol-ucb<k>-desalt_..., tagged "desalt", in W&B group ...-desalt.
 #
 # Needs jobs/minimol_ucb_prior_mila.sh to have run: beta and the floor come from
 # outputs/ampc/k_ladder_minimol/prior/kappa<k>/eval/gp_molformer_set.csv, K = R(p99)/R(median)
@@ -47,7 +51,23 @@ BASE_CONFIG="config/ampc/reward_shape_minimol_ucb.yaml"
 PRIOR_DIR="outputs/ampc/k_ladder_minimol/prior"
 EVAL_CSV="${PRIOR_DIR}/kappa${KAPPA}/eval/gp_molformer_set.csv"
 CHECKPOINT="/home/mila/k/kreuzere/finetune_minimol/outputs/surrogate_pprop_v1/stage2_v1/e7b59f31/seed0/final.pt"
+DESALT="${DESALT:-0}"
+if [[ ! "${DESALT}" =~ ^[01]$ ]]; then
+  echo "DESALT must be 0 or 1, got '${DESALT}'." >&2
+  exit 2
+fi
 SURROGATE_LABEL="minimol-ucb${KAPPA}"
+DESALT_SUFFIX=""
+DESALT_TAG=""
+DESALT_BOOL="false"
+DESALT_NOTE=""
+if [[ "${DESALT}" == "1" ]]; then
+  DESALT_SUFFIX="-desalt"
+  DESALT_TAG=",desalt"
+  DESALT_BOOL="true"
+  SURROGATE_LABEL="${SURROGATE_LABEL}${DESALT_SUFFIX}"
+  DESALT_NOTE="DESALTING IS ON: a multi-fragment generation is reduced to its largest fragment, which is scored and trained on; the salted trajectory goes to the negative buffer. Validity, reject counts and yield are not comparable with reject-only arms. "
+fi
 ARM="kladder_${SURROGATE_LABEL}_K${K}_s${SEED}_steps${N_TRAIN_STEPS}"
 ARM_SUFFIX="${ARM_SUFFIX:-}"
 if [[ -n "${ARM_SUFFIX}" && ! "${ARM_SUFFIX}" =~ ^_[A-Za-z0-9.-]+$ ]]; then
@@ -56,7 +76,7 @@ if [[ -n "${ARM_SUFFIX}" && ! "${ARM_SUFFIX}" =~ ^_[A-Za-z0-9.-]+$ ]]; then
 fi
 ARM="${ARM}${ARM_SUFFIX}"
 ROOT="outputs/ampc/k_ladder_minimol"
-GROUP="k-ladder-minimol-ucb${KAPPA}"
+GROUP="k-ladder-minimol-ucb${KAPPA}${DESALT_SUFFIX}"
 if [[ "${SMOKE}" == "1" ]]; then
   ROOT="outputs/ampc/k_ladder_minimol_smoke"
   GROUP="k-ladder-minimol-smoke"
@@ -92,7 +112,7 @@ fi
 NOISE_STD="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['noise_std'])" "${PRIOR_DIR}/noise_fit.json")"
 
 RUN_NAME="${ARM//_/-}-${SLURM_JOB_ID:-local}"
-TAGS="k-ladder,minimol,mc-dropout,ucb,kappa${KAPPA},no-docking,${TRANSFORM},K${K},beta${BETA},vargrad,floor${LOG_SCORE_FLOOR},floor-p5,steps${N_TRAIN_STEPS},restored-state,1-round,seed${SEED}${ARM_SUFFIX:+,suffix${ARM_SUFFIX}}"
+TAGS="k-ladder,minimol,mc-dropout,ucb,kappa${KAPPA},no-docking,${TRANSFORM},K${K},beta${BETA},vargrad,floor${LOG_SCORE_FLOOR},floor-p5,steps${N_TRAIN_STEPS},restored-state,1-round,seed${SEED}${DESALT_TAG}${ARM_SUFFIX:+,suffix${ARM_SUFFIX}}"
 ORACLE="oracle={type: ConstantOracle, value: 0.0, fidelity_costs: {1: 1.0}}"
 BUDGET="budget={available_budget: 1.0, schedule: {type: constant, value: 1.0}, max_rounds: 1}"
 LOGGER="logger={type: MultiLogger, loggers: [{type: ConsoleLogger, project_name: ${WANDB_PROJECT}, run_name: ${RUN_NAME}}, {type: WandbLogger, project_name: ${WANDB_PROJECT}, run_name: ${RUN_NAME}, entity: models-mila5723, group: ${GROUP}, tags: [mila,${TAGS}]}]}"
@@ -111,7 +131,7 @@ OVERRIDES=(
   "sampler.log_score_floor=${LOG_SCORE_FLOOR}"
   "sampler.log_z_learning_rate=0.01"
   "sampler.max_generation_attempts=${MAX_GENERATION_ATTEMPTS}"
-  "sampler.desalt_largest_fragment=false"
+  "sampler.desalt_largest_fragment=${DESALT_BOOL}"
   "runtime.seed=${SEED}"
   "sampler.seed=${SEED}"
   "run_writer.output_dir=${OUTPUT_DIR}"
@@ -135,6 +155,7 @@ echo "surrogate  MC-dropout MiniMol, UCB kappa ${KAPPA}"
 echo "K          ${K}   beta ${BETA}   floor ${LOG_SCORE_FLOOR} (5th percentile)"
 echo "dist       median ${DIST_MEDIAN}   p99 ${DIST_P99}   p5 ${DIST_P5}   n ${DIST_N}"
 echo "steps      ${N_TRAIN_STEPS}   seed ${SEED} (runtime and sampler)   pool ${N_SAMPLES}"
+echo "desalt     ${DESALT_BOOL}"
 echo "output     ${OUTPUT_DIR}"
 
 if [[ "${DRY_RUN:-0}" == "1" ]]; then
@@ -185,7 +206,7 @@ cat > "${OUTPUT_DIR}/arm_params.json" <<JSON
   "noise_std": ${NOISE_STD},
   "checkpoint": "${CHECKPOINT}",
   "checkpoint_sha256": "${CHECKPOINT_SHA}",
-  "desalt_largest_fragment": false,
+  "desalt_largest_fragment": ${DESALT_BOOL},
   "K": ${K},
   "beta": ${BETA},
   "log_score_floor": ${LOG_SCORE_FLOOR},
@@ -214,7 +235,7 @@ mkdir -p "${OUTPUT_DIR}/code"
 cp src/activelearning/applications/molecules/mc_dropout_minimol.py src/activelearning/acquisition/mc_ucb.py \
   jobs/k_ladder_minimol_mila.sh "${BASE_CONFIG}" "${OUTPUT_DIR}/code/" 2>/dev/null || true
 
-export WANDB_NOTES="K-LADDER arm ${ARM}, on Mila, WITHOUT DOCKING: one active-learning round training the S3-GFN policy against UCB (mean + ${KAPPA} * SD on y) of a frozen MC-dropout MiniMol surrogate, T=50 for the reward and T=100 for the final pool. log R = beta * log UCB with K=${K}, beta=${BETA}, floor ${LOG_SCORE_FLOOR}. ORACLE IS A STUB: ignore every y-derived number. Sampler seed and runtime seed are both ${SEED}. Plan: MINIMOL_UCB_KLADDER_PLAN.md."
+export WANDB_NOTES="${DESALT_NOTE}K-LADDER arm ${ARM}, on Mila, WITHOUT DOCKING: one active-learning round training the S3-GFN policy against UCB (mean + ${KAPPA} * SD on y) of a frozen MC-dropout MiniMol surrogate, T=50 for the reward and T=100 for the final pool. log R = beta * log UCB with K=${K}, beta=${BETA}, floor ${LOG_SCORE_FLOOR}. ORACLE IS A STUB: ignore every y-derived number. Sampler seed and runtime seed are both ${SEED}. Plan: MINIMOL_UCB_KLADDER_PLAN.md."
 printf '%s\n' "${WANDB_NOTES}" > "${OUTPUT_DIR}/arm_description.txt"
 
 python scripts/run_with_sigterm_flush.py "${BASE_CONFIG}" "${OVERRIDES[@]}"

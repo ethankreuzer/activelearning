@@ -510,9 +510,10 @@ def active_learning(
                     ) = pool_predictions
                     # A sampling surrogate keeps the draws behind these columns;
                     # they exist only in memory, so they are written now.
-                    save_samples = getattr(surrogate, "save_pool_samples", None)
-                    if callable(save_samples):
-                        save_samples(proposed_samples, num_rounds)
+                    for saver_name in ("save_pool_samples", "save_pool_pprop_samples"):
+                        save_samples = getattr(surrogate, saver_name, None)
+                        if callable(save_samples):
+                            save_samples(proposed_samples, num_rounds)
 
             # The log acquisition of the same molecules, for the same file.
             # Scored after selection and apart from it, so the molecules the

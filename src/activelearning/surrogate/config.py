@@ -111,6 +111,7 @@ class MCDropoutMiniMolSurrogateConfig(BaseModel):
     batch_size: int = Field(default=64, ge=1)
     noise_std: float | None = Field(default=None, ge=0.0)
     pool_samples_path: str | None = None
+    pprop_samples_path: str | None = None
 
     def build(self) -> Surrogate:
         """Build the surrogate; the checkpoint is loaded on first use."""

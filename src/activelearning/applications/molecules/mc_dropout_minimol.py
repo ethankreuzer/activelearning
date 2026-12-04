@@ -8,6 +8,11 @@ is restored here, never refitted. Each pass is mapped
 and the mean and standard deviation are taken over the passes on ``y``. The mapping is not
 monotone, so applying it to the mean instead would give different numbers.
 
+The **pProp draws are what is cached and saved**; ``y`` is derived from them pass by pass. This
+leaves every ``y``-scale number unchanged while letting a pProp-scale acquisition
+(:class:`~activelearning.acquisition.mc_pprop_ucb.MCDropoutPPropUCB`) read the moments on the
+network's own output scale, where the dropout spread is not a near-multiple of the prediction.
+
 Two pass counts, for two uses:
 
 * :meth:`MCDropoutMiniMolSurrogate.sample_training` draws ``train_passes`` fresh passes, for the
@@ -122,6 +127,7 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         batch_size: int = 64,
         noise_std: float | None = None,
         pool_samples_path: str | None = None,
+        pprop_samples_path: str | None = None,
     ) -> None:
         if copies < 1 or batch_size < 1:
             raise ValueError("copies and batch_size must be at least 1.")
@@ -145,6 +151,7 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         self.batch_size = int(batch_size)
         self.noise_std = None if noise_std is None else float(noise_std)
         self.pool_samples_path = pool_samples_path
+        self.pprop_samples_path = pprop_samples_path
 
         self.checkpoint_sha256: str | None = None
         self.live_dropout_modules = 0
@@ -198,10 +205,23 @@ class MCDropoutMiniMolSurrogate(Surrogate):
     # -- sampling -------------------------------------------------------------
 
     def pool_samples(self, smiles: Sequence[str]) -> np.ndarray:
-        """Return ``[pool_passes, N]`` samples of ``y``, drawn once per SMILES and kept."""
+        """Return ``[pool_passes, N]`` samples of ``y``, drawn once per SMILES and kept.
+
+        Derived pass by pass from the kept pProp draws, so this is unchanged by the pProp
+        caching: the mapping is applied to each pass, never to their mean.
+        """
+        return self._y_of(self.pool_samples_pprop(smiles))
+
+    def pool_samples_pprop(self, smiles: Sequence[str]) -> np.ndarray:
+        """Return ``[pool_passes, N]`` pProp samples, drawn once per SMILES and kept.
+
+        These are the draws everything else about the pool is derived from: ``y`` per pass,
+        the recorded mean and standard deviation, and a pProp-scale acquisition's score.
+        A rejected SMILES is ``nan`` in every pass.
+        """
         missing = list(dict.fromkeys(s for s in smiles if s not in self._pool_cache))
         if missing:
-            drawn = self._sample_y(missing, self.pool_passes)
+            drawn = self._sample_pprop_chunked(missing, self.pool_passes)
             for column, value in enumerate(missing):
                 self._pool_cache[value] = drawn[:, column].copy()
         if not smiles:
@@ -227,9 +247,37 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         _logger.info("Saved the pool's %d-pass samples to %s.", self.pool_passes, path)
         return path
 
+    def save_pool_pprop_samples(
+        self, candidates: Sequence[Candidate], round_index: int
+    ) -> Path | None:
+        """Write the ``[pool_passes, N]`` pProp samples of a pool, in candidate order.
+
+        The pProp counterpart of :meth:`save_pool_samples`. These are the native draws, so a
+        pProp-scale score can be recomputed exactly from them at any kappa, which the ``y``
+        file does not allow above the mapping's turning point. ``None`` when no
+        ``pprop_samples_path`` is set; an existing file is not overwritten.
+        """
+        if self.pprop_samples_path is None:
+            return None
+        path = Path(self.pprop_samples_path.format(round=f"{round_index:04d}"))
+        if path.exists():
+            raise FileExistsError(f"Refusing to overwrite pProp samples: {path}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(path, self.pool_samples_pprop(self.encode_candidates(candidates)))
+        _logger.info("Saved the pool's %d-pass pProp samples to %s.", self.pool_passes, path)
+        return path
+
+    def predict_pprop_moments(self, smiles: Sequence[str]) -> tuple[np.ndarray, np.ndarray]:
+        """Return the mean and standard deviation of pProp over the kept ``pool_passes``."""
+        return _moments(self.pool_samples_pprop(smiles))
+
     def sample_training(self, smiles: Sequence[str]) -> np.ndarray:
         """Return ``[train_passes, N]`` fresh samples of ``y``, not kept."""
-        return self._sample_y(list(smiles), self.train_passes)
+        return self._y_of(self.sample_training_pprop(smiles))
+
+    def sample_training_pprop(self, smiles: Sequence[str]) -> np.ndarray:
+        """Return ``[train_passes, N]`` fresh pProp samples, not kept. ``nan`` if rejected."""
+        return self._sample_pprop_chunked(list(smiles), self.train_passes)
 
     def sample_pprop(self, smiles: Sequence[str], passes: int) -> np.ndarray:
         """Return ``[passes, N]`` pProp samples. Every SMILES must featurize."""
@@ -258,20 +306,36 @@ class MCDropoutMiniMolSurrogate(Surrogate):
             self._enable_dropout()
         return self._to_pprop(np.concatenate(outputs))
 
-    def to_y(self, pprop: np.ndarray) -> np.ndarray:
-        """Map pProp to ``y``, element by element."""
+    def y_table(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the tabulated ``pProp -> y`` mapping, building it on first use."""
         if self._y_table is None:
             model = HitRateModel.from_files(
                 self.hitrate_params, self.score_pprop_table, self.hitrate_target
             )
             self._y_table = pprop_to_y_table(model, self.pki_threshold)
-        return np.interp(pprop, *self._y_table).astype(np.float32)
+        return self._y_table
+
+    def to_y(self, pprop: np.ndarray) -> np.ndarray:
+        """Map pProp to ``y``, element by element, in the per-pass float32 of the passes."""
+        return np.interp(pprop, *self.y_table()).astype(np.float32)
+
+    def to_y_double(self, pprop: np.ndarray) -> np.ndarray:
+        """Map pProp to ``y`` without downcasting; for scores derived from the moments."""
+        return np.interp(pprop, *self.y_table())
 
     # -- internals ------------------------------------------------------------
 
-    def _sample_y(self, smiles: list[str], passes: int) -> np.ndarray:
+    def _y_of(self, pprop: np.ndarray) -> np.ndarray:
+        """Map pProp passes to ``y``, giving a rejected molecule ``y = 0`` as before."""
+        rejected = np.isnan(pprop)
+        out = self.to_y(np.where(rejected, 0.0, pprop))
+        out[rejected] = 0.0
+        return out
+
+    def _sample_pprop_chunked(self, smiles: list[str], passes: int) -> np.ndarray:
+        """``[passes, N]`` pProp draws, featurizing in chunks. ``nan`` where rejected."""
         self._load()
-        out = np.zeros((passes, len(smiles)), dtype=np.float32)
+        out = np.full((passes, len(smiles)), np.nan, dtype=np.float32)
         if not smiles:
             return out
         started = time.perf_counter()
@@ -280,7 +344,7 @@ class MCDropoutMiniMolSurrogate(Surrogate):
             good = [index for index, graph in enumerate(graphs) if graph is not None]
             if good:
                 samples = self._forward_passes([graphs[i] for i in good], passes)
-                out[:, [lo + i for i in good]] = self.to_y(self._to_pprop(samples))
+                out[:, [lo + i for i in good]] = self._to_pprop(samples)
             if len(smiles) > _FEATURIZE_CHUNK:
                 done = lo + len(graphs)
                 _logger.info(
