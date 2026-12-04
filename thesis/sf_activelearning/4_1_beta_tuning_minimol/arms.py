@@ -23,15 +23,18 @@ OUT.mkdir(parents=True, exist_ok=True)
 LOGS = REPO / "slurm_logs"
 
 KAPPAS = [0, 5, 10, 50]
-SURR = [f"minimol-ucb{k}" for k in KAPPAS]
+# `-desalt` is part of the name: all 16 complete arms are desalted (plan md section 6, item 3).
+# Without it this module silently finds the abandoned reject-only arms, two of which hold 300
+# training steps instead of 5,000, and every figure is then drawn from those.
+SURR = [f"minimol-ucb{k}-desalt" for k in KAPPAS]
 CLS_COL = dict(zip(SURR, ["#4C72B0", "#55A868", "#DD8452", "#C44E52"]))
-CLS_NAME = {f"minimol-ucb{k}": f"MiniMol UCB, kappa = {k}" for k in KAPPAS}
-CLS_SHORT = {f"minimol-ucb{k}": f"UCB\nkappa = {k}" for k in KAPPAS}
+CLS_NAME = {s: f"MiniMol UCB, kappa = {k}" for s, k in zip(SURR, KAPPAS)}
+CLS_SHORT = {s: f"UCB\nkappa = {k}" for s, k in zip(SURR, KAPPAS)}
 
 # Each kappa's scored prior sample: the step-0 reference distribution. Its mean and std columns
 # are from 100 passes, as a pool is scored, and are the same for every kappa.
 PRIOR = REPO / "outputs/ampc/k_ladder_minimol/prior"
-EVAL_CSV = {f"minimol-ucb{k}": PRIOR / f"kappa{k}/eval/gp_molformer_set.csv" for k in KAPPAS}
+EVAL_CSV = {s: PRIOR / f"kappa{k}/eval/gp_molformer_set.csv" for s, k in zip(SURR, KAPPAS)}
 
 ALL_SEEDS = [42, 43]
 KS = [30, 100, 300, 1000]
