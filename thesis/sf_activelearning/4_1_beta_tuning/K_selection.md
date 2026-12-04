@@ -13,6 +13,18 @@ round per arm, 5,000 training steps against a frozen surrogate and a stubbed ora
 Betas and floors above are as recorded in the arms' own `arm_params.json`, reproducible with
 `scripts/k_ladder_params.py <surrogate>/eval/gp_molformer_set.csv --k <K>`.
 
+**Note on seeds (found 2026-12-02): every arm trained with sampler seed 42.**
+`jobs/k_ladder_mila.sh` sets `runtime.seed` but not `sampler.seed`, and the S3-GFN sampler
+reseeds from `sampler.seed` (default 42) at the start of the round. All 54 ladder arms'
+`run_manifest.json` show `sampler.seed = 42`, including those labelled 43, 44 and 45. In the 11
+arm pairs compared (same surrogate and K, different label; and one pair at different K), the
+molecules at training steps 1-2 are identical, about 90% shared at steps 3-5 (one pair already
+0% at step 5) and about 0% from step 10. So what this document calls **seeds are repeat runs
+with one sampler seed** that drift apart, probably through GPU non-determinism (not tested).
+Their spread is real run-to-run variation but not seed-to-seed variation, and may understate it.
+Read "seed" below as "replicate"; the `s42`-`s45` in arm names is a label. The measured numbers
+are unchanged.
+
 ---
 
 ## What the metrics mean

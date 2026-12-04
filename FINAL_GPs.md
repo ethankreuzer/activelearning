@@ -48,6 +48,50 @@ Kernel, with `r = ||x - x'|| / lengthscale` on the scaled features:
 **One initial value differs between the models:** the output scale starts at **1.0** for
 ExactGP and at **0.693147** (`softplus(0)`) for ELBO.
 
+### 1.1 Why the target is `y` and not pProp (2026-12-03)
+
+The encoder was fine-tuned to predict **pProp**, but both GPs regress on **`y`** (the hit rate,
+`g(pProp)` from `ampc_hitrate_fits`) and GIBBON is computed on `y`. This is deliberate, and the
+reason is **GIBBON**, not statistics.
+
+GIBBON (`qLowerBoundMaxValueEntropy`, and the log-space variants in
+`acquisition/botorch/log_space_gibbon.py`) assumes the quantity the GP models **is** the
+objective: it needs `mu(x)` and `sigma(x)` of that objective, draws samples of its maximum, and
+reduces a truncated-Gaussian entropy. Model pProp instead and GIBBON seeks **max pProp**, which
+is the wrong target -- the hit-rate mapping deliberately peaks at pProp 6.32, because the
+collaborating lab finds higher pProp tends to be docking artifacts. GIBBON has no way to learn
+that the objective is `g(pProp)`, and the moments cannot simply be pushed through `g`:
+`g(mu) != E[g(pProp)]`, and the delta-method spread `g'(mu) * sigma` collapses to ~0 exactly at
+the peak. Making a pProp GP work with GIBBON would need either an MC information-gain estimator
+or a monotone approximation of `g` inside the max-value sampling. **Since the acquisition stays
+GIBBON, `y` is the coherent choice.**
+
+What this note does *not* claim is that `y` is the better statistical choice. A Gaussian
+likelihood on `y` is misspecified: `y` is bounded (max 0.6663), strongly right-skewed (on the
+83,811-molecule prior set, p50 = 0.0029 against p99 = 0.118), and its error genuinely scales
+with its value, because `y = g(pProp)` while the pProp error is roughly constant (median dropout
+SD 0.171 across the 230,887-molecule labelled screen). pProp is therefore the scale on which a
+standard GP's homoscedastic Gaussian likelihood actually holds. That cost is **untested rather
+than refuted**; the 10-round ExactGP experiment found thousands of hits, so it is evidently
+tolerable.
+
+Two arguments against `y` that were considered and **withdrawn**:
+
+- *"The `y` objective stops rewarding improvement past pProp 6.32."* True but negligible: only
+  0.33% of the labelled screen exceeds 6.32 and 0.07% exceeds 7.0, where the penalty first
+  passes 15%. The mapping is a broad plateau, above 90% of peak from pProp 5.5 to 6.9.
+- *"The standard deviation is a near-multiple of the mean, so the acquisition degenerates."*
+  That holds for `mean + kappa * SD` built by mapping each MC-dropout pass through `g` and then
+  taking moments (see `MINIMOL_UCB_KLADDER_PLAN.md` section 7). It does **not** apply here: a
+  GP's posterior SD on `y` is fitted from the kernel and likelihood, not pushed through `g`, and
+  GIBBON is an information gain rather than `mean + kappa * SD`.
+
+Consequence for comparing surrogates: the MiniMol arms use pProp-scale UCB mapped once through
+`g`, so a GP-with-GIBBON against NN-with-UCB comparison confounds the surrogate with the
+acquisition. Matching the acquisition -- a GP on pProp scored with the same pProp UCB -- would
+be the clean comparison, and is the only route to a pProp GP that does not require new GIBBON
+machinery.
+
 ## 2. ExactGP
 
 BoTorch `SingleTaskGP`. Three learned hyperparameters: lengthscale, output scale, noise.
