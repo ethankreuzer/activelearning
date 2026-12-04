@@ -279,9 +279,11 @@ def test_final_generation_stops_at_strict_attempt_cap(make_sampler):
     )
     model = _EmptyGenerationModel()
 
-    with pytest.raises(RuntimeError, match="after 3 attempts"):
-        sampler._generate_final_candidates(model=model, molecule_chem=FakeChem)
+    candidates = sampler._generate_final_candidates(
+        model=model, molecule_chem=FakeChem
+    )
 
+    assert candidates == []
     assert model.calls == [3]
     assert sampler.round_metrics.generation_invalid == 3
 
@@ -312,7 +314,7 @@ def test_training_logs_are_written_when_final_generation_fails(
     assert len(written) == 1
 
 
-def test_generation_summary_is_written_when_final_generation_fails(
+def test_generation_summary_is_written_when_the_pool_is_empty(
     make_sampler,
     fake_acquisition,
     patch_molecule_dependencies,
@@ -340,12 +342,12 @@ def test_generation_summary_is_written_when_final_generation_fails(
     sampler._new_round_model = lambda: _EmptyGenerationModel()
     sampler._train_round = lambda **kwargs: None
 
-    with pytest.raises(RuntimeError, match="after 3 attempts"):
-        sampler.sample(
-            acquisition=fake_acquisition,
-            cost_fn=lambda candidates: [1.0 for _ in candidates],
-        )
+    candidates = sampler.sample(
+        acquisition=fake_acquisition,
+        cost_fn=lambda candidates: [1.0 for _ in candidates],
+    )
 
+    assert candidates == []
     (path,) = tmp_path.glob("gen_*.json")
     summary = json.loads(path.read_text(encoding="utf-8"))
     assert summary["reached_target"] is False

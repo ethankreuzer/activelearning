@@ -1166,7 +1166,7 @@ def write_generation_summary(
             "duration_s": metrics.training_duration_s,
         },
     }
-    # A round that hit the cap but met min_pool_size carries its pool forward:
+    # A round that hit the cap carries its pool forward:
     # reached_target is False, yet a pool exists.
     summary["partial_pool"] = bool(metrics.final_candidates) and not reached_target
     if metrics.reward_calibration is not None:

@@ -208,7 +208,6 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         sampling_temperature: float = 1.0,
         gradient_clip_norm: float = 10.0,
         max_generation_attempts: int | None = None,
-        min_pool_size: int | None = None,
         desalt_largest_fragment: bool = False,
         reject_sample_size: int = 2000,
         reject_log_path: str | None = None,
@@ -363,18 +362,11 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             high-information molecule should not move the level. 1 disables
             the binning.
         max_generation_attempts : int or None, optional
-            Maximum number of final-generation samples attempted before
-            failing. Defaults to
+            Maximum number of final-generation samples attempted. At the cap
+            the round carries forward however many unique molecules it has.
+            Defaults to
             ``max(n_samples * 20, generation_batch_size * 2)`` after applying
             the ``batch_size`` fallback.
-        min_pool_size : int or None, optional
-            Smallest pool a round may carry forward when final generation hits
-            ``max_generation_attempts`` before collecting ``n_samples`` unique
-            molecules. At or above it the round proceeds with the partial pool,
-            logging a warning; below it the sampler raises as before. ``None``
-            (default) is strict: anything short of ``n_samples`` raises. Must
-            lie in ``[1, n_samples]``. Generation still stops the moment
-            ``n_samples`` is reached, so this only ever matters at the cap.
         desalt_largest_fragment : bool, optional
             When a generated molecule has several fragments (a drug plus a
             counter-ion such as ``.Cl``), keep the fragment with the most heavy
@@ -442,11 +434,6 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             raise ValueError("gradient_clip_norm must be finite and positive.")
         if max_generation_attempts is not None and max_generation_attempts <= 0:
             raise ValueError("max_generation_attempts must be positive.")
-        if min_pool_size is not None and not (1 <= min_pool_size <= n_samples):
-            raise ValueError(
-                f"min_pool_size must be between 1 and n_samples ({n_samples}), "
-                f"got {min_pool_size}."
-            )
         if reject_sample_size < 0:
             raise ValueError("reject_sample_size must be nonnegative.")
         if step_bin_size < 1:
@@ -507,7 +494,6 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             if max_generation_attempts is not None
             else max(n_samples * 20, self.effective_generation_batch_size * 2)
         )
-        self.min_pool_size = min_pool_size
         self.desalt_largest_fragment = desalt_largest_fragment
         self.reject_sample_size = reject_sample_size
         self.reject_log_path = reject_log_path
@@ -572,16 +558,13 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         -------
         Sequence[Candidate]
             ``n_samples`` unique candidates with canonical connected SMILES and
-            sampled fidelity levels; fewer, but at least ``min_pool_size``, only
-            when generation hit the attempt cap and ``min_pool_size`` is set.
+            sampled fidelity levels; fewer, possibly none, when generation hit
+            the attempt cap.
 
         Raises
         ------
         ValueError
             If training is enabled but no compatible acquisition is supplied.
-        RuntimeError
-            If bounded final-generation retries cannot produce enough unique
-            valid molecules.
         """
         self._round_metrics = _RoundMetrics()
         _ = observations
@@ -665,8 +648,8 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
                 molecule_chem=molecule_chem,
             )
         finally:
-            # A round that cannot reach n_samples raises here, and that is
-            # exactly the round whose rejects explain why. Write them first.
+            # Written even if generation raises: a failing round is exactly
+            # the one whose rejects explain why.
             self._write_reject_log(round_number)
             # The per-step series is the only record of a trained policy (it
             # is not checkpointed), so a policy too degenerate to yield
@@ -1523,9 +1506,8 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         """Generate ``n_samples`` unique canonical candidates, or a partial pool.
 
         Stops as soon as ``n_samples`` are collected. If the attempt cap is hit
-        first, a pool of at least ``min_pool_size`` is returned with a warning,
-        and anything smaller raises ``RuntimeError``; with ``min_pool_size``
-        unset any shortfall raises.
+        first, whatever was collected is returned with a warning. There is no
+        minimum pool size.
         """
         self.round_metrics.pool_target = self.n_samples
         model.policy.eval()
@@ -1587,37 +1569,14 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             )
 
         if len(candidates) != self.n_samples:
-            carry_forward = (
-                self.min_pool_size is not None and len(candidates) >= self.min_pool_size
-            )
-            if not carry_forward:
-                _logger.error(
-                    "Final candidate generation stopped at %d/%d unique candidate(s) "
-                    "after %d attempts.",
-                    len(candidates),
-                    self.n_samples,
-                    generated_attempts,
-                )
-                floor = (
-                    ""
-                    if self.min_pool_size is None
-                    else f" (below min_pool_size={self.min_pool_size})"
-                )
-                raise RuntimeError(
-                    f"S3GFNSampler generated {len(candidates)} valid unique molecules "
-                    f"after {generated_attempts} attempts; requested "
-                    f"{self.n_samples}{floor}."
-                )
             _logger.warning(
                 "Final candidate generation hit the %d-attempt cap with %d/%d "
-                "unique candidate(s); carrying the partial pool forward "
-                "(min_pool_size=%d). A capped round means the policy is "
-                "repeating itself: %d of the attempts were duplicates and %d "
-                "invalid.",
+                "unique candidate(s); carrying the partial pool forward. A capped "
+                "round means the policy is repeating itself: %d of the attempts "
+                "were duplicates and %d invalid.",
                 max_attempts,
                 len(candidates),
                 self.n_samples,
-                self.min_pool_size,
                 self.round_metrics.generation_duplicates,
                 self.round_metrics.generation_invalid,
             )

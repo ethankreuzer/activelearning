@@ -57,7 +57,6 @@ ARGS=(
   budget.available_budget=400
   sampler.n_train_steps=200
   sampler.n_samples=4000
-  sampler.min_pool_size=500
   oracle.num_array_tasks=2
   oracle.max_parallel_tasks=2
   oracle.num_workers=16
