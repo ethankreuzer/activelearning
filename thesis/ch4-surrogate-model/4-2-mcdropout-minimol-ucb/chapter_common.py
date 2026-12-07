@@ -24,7 +24,7 @@ GRID = FT / "outputs/surrogate_pprop_v1/stage2_v1/e7b59f31"
 SCREEN = FT / "data/surrogate_v1/pprop/ampc_val_screen_232k_labelled.csv"
 
 KS = [30, 100, 300, 1000]
-#: Colours, matching 4_1_beta_tuning_minimol_pprop/arms.py.
+#: Colours, matching thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-pprop/arms.py.
 C_K0, C_K2 = "#4C72B0", "#DD8452"
 
 sys.path.insert(0, str(AL / "src"))

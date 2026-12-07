@@ -1,6 +1,6 @@
 """Which arms of the MC-dropout MiniMol UCB ladder exist on disk, for the figure scripts here.
 
-Copied from ../4_1_beta_tuning/arms.py; the four kappas take the place of the three surrogates.
+Copied from ../../ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/gp-arms/arms.py; the four kappas take the place of the three surrogates.
 The ladder is staged (MINIMOL_UCB_KLADDER_PLAN.md): K = 30, 100, 300 at seed 42 for every kappa,
 K = 1000 and seed 43 only for some, so a script asks seeds_for() what is on disk. An arm that hit
 the attempt cap has training and generation files but no pool.
@@ -15,31 +15,29 @@ import re
 from pathlib import Path
 
 REPO = Path("/home/mila/k/kreuzere/activelearning")
-ROOT = Path(os.environ.get("MINIMOL_LADDER_ROOT", REPO / "outputs/ampc/k_ladder_minimol_pprop"))
+ROOT = Path(os.environ.get("MINIMOL_LADDER_ROOT", REPO / "outputs/ampc/k_ladder_minimol"))
 STEPS = int(os.environ.get("MINIMOL_LADDER_STEPS", 5000))
 SUFFIX = os.environ.get("MINIMOL_LADDER_SUFFIX", "")
 OUT = Path(os.environ.get("MINIMOL_FIG_OUT", Path(__file__).parent))
 OUT.mkdir(parents=True, exist_ok=True)
 LOGS = REPO / "slurm_logs"
 
-KAPPAS = [0, 2]
-#: Every pProp-scale arm is desalted, so the suffix is part of the surrogate label.
-SURR = [f"minimol-pprop-ucb{k}-desalt" for k in KAPPAS]
-CLS_COL = dict(zip(SURR, ["#4C72B0", "#DD8452"]))
-CLS_NAME = {f"minimol-pprop-ucb{k}-desalt": f"pProp UCB, kappa = {k}" for k in KAPPAS}
-CLS_SHORT = {f"minimol-pprop-ucb{k}-desalt": f"pProp UCB\nkappa = {k}" for k in KAPPAS}
+KAPPAS = [0, 5, 10, 50]
+# `-desalt` is part of the name: all 16 complete arms are desalted (plan md section 6, item 3).
+# Without it this module silently finds the abandoned reject-only arms, two of which hold 300
+# training steps instead of 5,000, and every figure is then drawn from those.
+SURR = [f"minimol-ucb{k}-desalt" for k in KAPPAS]
+CLS_COL = dict(zip(SURR, ["#4C72B0", "#55A868", "#DD8452", "#C44E52"]))
+CLS_NAME = {s: f"MiniMol UCB, kappa = {k}" for s, k in zip(SURR, KAPPAS)}
+CLS_SHORT = {s: f"UCB\nkappa = {k}" for s, k in zip(SURR, KAPPAS)}
 
 # Each kappa's scored prior sample: the step-0 reference distribution. Its mean and std columns
 # are from 100 passes, as a pool is scored, and are the same for every kappa.
-PRIOR = REPO / "outputs/ampc/k_ladder_minimol_pprop/prior"
-EVAL_CSV = {f"minimol-pprop-ucb{k}-desalt": PRIOR / f"kappa{k}/eval/gp_molformer_set.csv"
-            for k in KAPPAS}
+PRIOR = REPO / "outputs/ampc/k_ladder_minimol/prior"
+EVAL_CSV = {s: PRIOR / f"kappa{k}/eval/gp_molformer_set.csv" for s, k in zip(SURR, KAPPAS)}
 
 ALL_SEEDS = [42, 43]
 KS = [30, 100, 300, 1000]
-
-#: The log-score column the pProp-scale acquisition writes.
-LOG_SCORE = "score_pprop_ucb_log"
 
 GENERATION = "generation_summary_round_0001.json"
 TRAINING = "training_steps_round_0001.csv"
@@ -68,7 +66,7 @@ def log_for(surrogate, k, seed):
     paths = sorted(arm(surrogate, k, seed).glob("slurm_*.out"))
     if not paths:
         header = re.compile(rf"^arm\s+{re.escape(arm_name(surrogate, k, seed))}$", re.MULTILINE)
-        paths = [p for p in sorted(LOGS.glob("klm_pprop_*.log")) + sorted(LOGS.glob("ampc_klm_pprop_*.out"))
+        paths = [p for p in sorted(LOGS.glob("ampc_k_ladder_minimol_*.out"))
                  if header.search(p.read_text(errors="ignore"))]
     for path in reversed(paths):
         if "Final candidate batch" in path.read_text(errors="ignore"):

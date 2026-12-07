@@ -2,10 +2,10 @@
 """Section 3.2 (restructured): Table 3.2.1, Figure 3.2.1, Figure 3.2.2 for the three chosen surrogates.
 
 Surrogates: ExactGP (prior on, pinned mean), PLL (prior on, 10k steps), ELBO (prior on, 10k steps); all n=20,000.
-Writes only into restructured/3_2_fit/. The old figure directories and make_chapter_figures.py are not touched.
+Writes only into restructured/4-1-3-fit-comparison/. The old figure directories and make_chapter_figures.py are not touched.
 
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/restructured/make_restructured_figures.py
+  .venv/bin/python thesis/ch4-surrogate-model/4-1-gaussian-process/make_section_4_1_3_fit.py
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ import gpmol_labels  # noqa: E402
 
 plt = old.plt
 AMPC = old.AMPC
-OUT = HERE / "3_2_fit"
+OUT = HERE / "4-1-3-fit-comparison"
 OUT.mkdir(parents=True, exist_ok=True)
 
 SURR = {

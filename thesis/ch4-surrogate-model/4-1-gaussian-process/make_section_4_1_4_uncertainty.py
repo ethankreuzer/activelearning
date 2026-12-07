@@ -2,16 +2,16 @@
 """Section 3.3 (restructured): predictive uncertainty for the three chosen surrogates.
 
 Surrogates: ExactGP (prior on), PLL (prior on, 10k steps), ELBO (prior on, 10k steps); n=20,000.
-Sets: Validation and GP-Molformer ("the prior"). Writes only into restructured/3_3_uncertainty/.
+Sets: Validation and GP-Molformer ("the prior"). Writes only into restructured/4-1-4-variance-and-uncertainty/.
 
 Outputs
   fig3_3_1_uncertainty_allocation.png   noise variance vs median latent variance, one panel per set
   fig3_3_2_calibration_curve.png        empirical vs nominal coverage of the total-variance intervals
   table3_3_1_nlpd_crps.csv / .md        NLPD and CRPS, Validation and Prior (GP-Molformer)
-  fig3_3_3_within_bin_rank.png          within-bin Spearman of latent SD vs |error|
+  fig3_3_3_within_bin_rank.png          Spearman of latent SD vs |error| within bins of the PREDICTED score
 
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/restructured/make_section_3_3.py
+  .venv/bin/python thesis/ch4-surrogate-model/4-1-gaussian-process/make_section_4_1_4_uncertainty.py
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import gpmol_labels  # noqa: E402
 
 plt = old.plt
 AMPC = old.AMPC
-OUT = HERE / "3_3_uncertainty"
+OUT = HERE / "4-1-4-variance-and-uncertainty"
 OUT.mkdir(parents=True, exist_ok=True)
 
 SURR = {  # key: (label, arm, sweep dir, results csv)
@@ -183,6 +183,10 @@ def table_nlpd_crps():
 
 
 # ------------------------------------------------------------------ 3.3.3 within-bin ranking
+# Bins are on the PREDICTED score, not the true one: latent SD is strongly correlated with the
+# mean, so conditioning on the true y leaves |error| ~ |mean - y_bin| a function of the mean and
+# the SD-mean coupling reappears as a spurious SD-|error| correlation. Conditioning on the
+# prediction holds that confounder fixed.
 def fig_within_bin():
     edges = old.YBIN_EDGES
     centers = 0.5 * (edges[:-1] + edges[1:])
@@ -195,7 +199,7 @@ def fig_within_bin():
             d = load(k, ds, ["y", "mean", "std_latent"])
             err = (d["mean"] - d.y).abs().to_numpy()
             lat = d.std_latent.to_numpy()
-            idx = np.clip(np.digitize(d.y.to_numpy(), edges) - 1, 0, nb - 1)
+            idx = np.clip(np.digitize(d["mean"].to_numpy(), edges) - 1, 0, nb - 1)
             rho = np.array([spearmanr(lat[idx == b], err[idx == b])[0] if (idx == b).sum() >= 50 else np.nan
                             for b in range(nb)])
             ok = ~np.isnan(rho)
@@ -207,14 +211,16 @@ def fig_within_bin():
         ax.set_ylim(-1, 1)
         if ds == "gpmol":  # crop to the right edge of the last plotted bin
             ax.set_xlim(0, last_edge)
-        old.lab(ax, "True score y (bin centre; bins of 0.06)",
+        old.lab(ax, "Predicted score (bin centre; bins of 0.06)",
                 "Spearman: latent SD vs |error| within the bin\n(positive = more uncertain where more wrong)", dname)
     finish(fig, "fig3_3_3_within_bin_rank.png",
-           "Figure 3.3.3 — Within a true-score bin, does latent uncertainty rank the errors?",
+           "Figure 3.3.3 — Among molecules the model scores alike, does latent uncertainty rank the errors?",
            "20k training molecules, lengthscale prior on; PLL and ELBO at 10,000 steps. Each point is the Spearman correlation between a "
-           "molecule's latent standard deviation and its absolute prediction error within one true-score bin (width 0.06; bins under 50 "
-           "molecules dropped). Validation set. Dotted verticals mark the enriched (0.26) and hit (0.52) boundaries. The GP-Molformer panel "
-           "is omitted: after relabelling its scores are almost all below 0.06, so only one bin has enough molecules.", legend_handles())
+           "molecule's latent standard deviation and its absolute prediction error within one bin of the PREDICTED score (width 0.06; "
+           "bins under 50 molecules dropped). Binning on the prediction, not on the true score, is what removes the part of the "
+           "SD-error correlation that runs through the mean. Validation set. Dotted verticals mark the enriched (0.26) and hit (0.52) "
+           "thresholds. The GP-Molformer panel is omitted: after relabelling its scores are almost all below 0.06, so only one bin has "
+           "enough molecules.", legend_handles())
 
 
 if __name__ == "__main__":

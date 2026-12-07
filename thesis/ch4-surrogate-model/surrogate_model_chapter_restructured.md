@@ -30,7 +30,7 @@ Format: each section has a one-sentence Purpose. Each figure or table has a one-
 
 **Purpose:** Explain why the ExactGP uses the lengthscale prior.
 
-**Figure 3.1.1 — ExactGP: the lengthscale prior reshapes the learned kernel** (`restructured/3_1_configs/fig3_1_1_exact_kernel.png`)
+**Figure 3.1.1 — ExactGP: the lengthscale prior reshapes the learned kernel** (`restructured/4-1-6-justifying-configurations/fig3_1_1_exact_kernel.png`)
 
 **Purpose:** Show how the prior changes the learned lengthscale and outputscale.
 
@@ -179,7 +179,7 @@ Format: each section has a one-sentence Purpose. Each figure or table has a one-
 
 **Takeaway:** The three means separate them equally well (AUC 0.933 to 0.942). About 75 to 76% of true hits land in the top-N, against 0.068 for a random pick.
 
-**Figure 3.2.1 — Fit by score range on Validation: RMSE and signed bias** (`restructured/3_2_fit/fig3_2_1_error_by_true_y_bin.png`)
+**Figure 3.2.1 — Fit by score range on Validation: RMSE and signed bias** (`restructured/4-1-3-fit-comparison/fig3_2_1_error_by_true_y_bin.png`)
 
 **Purpose:** Show where along the score range each model is wrong.
 
@@ -206,7 +206,7 @@ Format: each section has a one-sentence Purpose. Each figure or table has a one-
 
 **Purpose:** Show how each surrogate splits its variance between the latent GP and the noise.
 
-**Figure 3.3.1a — Noise vs latent variance on Validation: whole set and enriched + hits** (`restructured/3_3_uncertainty/fig3_3_1a_validation_uncertainty_allocation.png`)
+**Figure 3.3.1a — Noise vs latent variance on Validation: whole set and enriched + hits** (`restructured/4-1-4-variance-and-uncertainty/fig3_3_1a_validation_uncertainty_allocation.png`)
 
 **Purpose:** Show where each surrogate puts its uncertainty, and whether it treats enriched molecules and hits differently from the bulk.
 
@@ -279,7 +279,7 @@ Format: each section has a one-sentence Purpose. Each figure or table has a one-
 
 **Purpose:** Compare the whole distribution of acquisition values, not only the top batch.
 
-**Figure 3.4.2 — Raw log GIBBON distribution, Validation and Prior** (`restructured/3_4_gibbon/fig3_4_2_log_gibbon_distribution.png`)
+**Figure 3.4.2 — Raw log GIBBON distribution, Validation and Prior** (`restructured/4-1-5-log-gibbon-distribution/fig3_4_2_log_gibbon_distribution.png`)
 
 **Purpose:** Compare the distribution of raw log GIBBON values across the three surrogates, with no log-score floor applied.
 
@@ -300,7 +300,7 @@ Format: each section has a one-sentence Purpose. Each figure or table has a one-
 4. **Prior-off variational runs** appear only in 3.1. The ExactGP prior-off contrast is likewise only in 3.1.2. Sections 3.2 to 3.4 show three surrogates only.
 5. **Per-surrogate structure.** 3.1.3 and 3.1.4 deliberately mirror each other (same figure order, a/b labels), so merging or splitting them later is easy.
 6. **Sets.** Sections 3.2 to 3.4 use Validation and, where a label-based or label-free quantity is meaningful, the Prior (GP-Molformer). InVitro is not shown. **GP-Molformer labels were stale** (273 molecules on the old floor 0.0318212). They were recomputed from the raw DOCK scores in `data/gpmolformer_prior_100k_docked.csv` (copied from Narval) through `ampc_full_scores_1p7b.df` and the library hit-rate curve: `restructured/relabel_gpmolformer.py` writes `restructured/gp_molformer_relabelled.csv`. Check on the 32 molecules also in the 10M library: same scale, much closer than the stale labels (worst error 0.008 against 0.090) but not identical (Spearman 0.83; best molecule 0.1028 against 0.1042), probably docking run-to-run differences, not confirmed. After relabelling the set has 8 enriched molecules and no hits (maximum y 0.46), so enriched-and-hit panels, AUC, top-N share and the within-bin ranking are not shown for it. Its fit is shown only as predicted vs true (Figure 3.2.2b), with a log-scaled true-score axis because the corrected scores span five decades; a by-score-range RMSE and bias figure was made and dropped. The stale-label figures in the old chapter directories were left untouched. The sweep CSVs' `gpmol_*` label-based columns are stale for the same reason.
-7. **Build status.** Sections 3.1 to 3.4 figures are built (outputs in `restructured/3_1_configs`, `3_2_fit`, `3_3_uncertainty` and `3_4_gibbon`). Only Table 3.1.1 (fixed design choices) is still to do; Table 3.1.3 is drafted.
+7. **Build status.** Sections 3.1 to 3.4 figures are built (outputs in `restructured/4-1-6-justifying-configurations`, `4-1-3-fit-comparison`, `4-1-4-variance-and-uncertainty` and `4-1-5-log-gibbon-distribution`). Only Table 3.1.1 (fixed design choices) is still to do; Table 3.1.3 is drafted.
 8. **Raw log GIBBON.** Figure 3.4.2 uses the values as saved in the evaluation files, with no floor.
 
 9. **Brevity.** The chapter text is deliberately brief (Purpose, then a Purpose and a Takeaway per figure or table); the analysis is done separately. Decisions (prior on for all three, 10,000 steps for ELBO and PLL) are stated in items 0 to 2 here, not in the chapter text. The trade-off overview figure (old 3.3.1, planned Figure 3.5.1) is not built, so 3.5 has only its Purpose.

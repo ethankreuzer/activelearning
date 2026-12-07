@@ -13,7 +13,7 @@ document or comment in the repo disagrees with it about these two models, follow
 | Ready AL config in the repo | yes: `config/ampc/subset_fixed_gp.yaml` | **no**, see section 4 |
 | `sampler.reward_calibration.k` | 250 | 300 |
 
-The figures are in `thesis/surrogate_models/restructured/`. Their scripts read the two run
+The figures are in `thesis/ch4-surrogate-model/4-1-gaussian-process/`. Their scripts read the two run
 directories above. `outputs/` is gitignored.
 
 The AL loop **refits each GP from scratch every round**. It does not load either figure run's

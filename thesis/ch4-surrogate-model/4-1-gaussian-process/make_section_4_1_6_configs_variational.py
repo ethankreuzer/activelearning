@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Section 3.1 (restructured), VariationalGP part: 3.1.3 (ELBO, suffix a) and 3.1.4 (PLL, suffix b).
 
-Per objective, into restructured/3_1_configs/ (ELBO uses suffix a, PLL suffix b):
+Per objective, into restructured/4-1-6-justifying-configurations/ (ELBO uses suffix a, PLL suffix b):
   fig3_1_4{a,b}_*_kernel.png            learned lengthscale / outputscale by prior, one point per step count
   fig3_1_5{a,b}_*_within_bin_rank.png   within-bin latent-uncertainty ranking across steps, prior off and on (Validation)
   fig3_1_6{a,b}_*_noise_latent.png      learned noise SD and mean latent variance against steps
@@ -12,7 +12,7 @@ Per objective, into restructured/3_1_configs/ (ELBO uses suffix a, PLL suffix b)
 All runs: 20k training molecules, six step counts, prior off and on. Colours: ELBO orange, PLL green (shared with every
 figure); prior on = solid / filled, prior off = dashed / open. Log GIBBON is plotted as saved (no log-score floor).
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/restructured/make_section_3_1_variational.py
+  .venv/bin/python thesis/ch4-surrogate-model/4-1-gaussian-process/make_section_4_1_6_configs_variational.py
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ import make_chapter_figures as old  # noqa: E402  (constants and theme only)
 
 plt = old.plt
 AMPC = old.AMPC
-OUT = HERE / "3_1_configs"
+OUT = HERE / "4-1-6-justifying-configurations"
 OUT.mkdir(parents=True, exist_ok=True)
 
 STEPS = [625, 1250, 2500, 5000, 7500, 10000]

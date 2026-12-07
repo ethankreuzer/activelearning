@@ -9,7 +9,7 @@ numbers come from. Read it as the index to this document and to `MC_DROPOUT_MINI
 
 ## 0. Hard requirement: nothing is lost, every figure can be redrawn
 
-Every figure in `thesis/sf_activelearning/4_1_beta_tuning/` must be reproducible for this
+Every figure in `thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/gp-arms/` must be reproducible for this
 surrogate from files on disk. Each MiniMol arm writes the same files, names and columns as the GP
 arms. **No full ladder is launched until a smoke arm has passed section 5.**
 
@@ -112,7 +112,7 @@ starts the arm only once they succeed, logging each failure with the host name.
 
 ## 4. Figures
 
-Copy the scripts into `thesis/sf_activelearning/4_1_beta_tuning_minimol/`. Change only
+Copy the scripts into `thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-y/`. Change only
 `arms.py` (root, prior CSVs, K and kappa lists, log lookup) and labels and colours: the four
 kappas take the place of the three surrogates. The GP scripts and figures are not touched.
 
@@ -134,7 +134,7 @@ PASS.** Prior set and noise fit: job 12019898, `noise_std` = 0.0715.
   (unclipped) replaces `reward_input_score` / `acquisition_score` / `reward_*` / `acq_*`. The GP
   `reward_*` are batch statistics of `max(log score, floor)` (checked on one GP arm), which the
   copied reward figure recomputes from `training_samples` and the floor.
-- All eight figure scripts in `thesis/sf_activelearning/4_1_beta_tuning_minimol/` run on it.
+- All eight figure scripts in `thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-y/` run on it.
   The marginal-acceptance panel is empty only because a 2,000 pool has 7 progress lines and the
   smoothing needs 13; the log parses.
 - `gp_total_std` is almost all the constant noise (dropout SD about 0.001 to 0.002 at the median),
@@ -275,7 +275,7 @@ Not yet implemented as of 2026-12-03; the ladder stays gated behind section 5's 
 1e-16), `jobs/k_ladder_minimol_pprop_mila.sh`, `jobs/k_ladder_minimol_pprop_h100_mila.sh`
 (`ARMS="kappa:K:seed ..."`, four arms per short-unkillable allocation),
 `tests/acquisition/test_mc_pprop_ucb.py`, figures in
-`thesis/sf_activelearning/4_1_beta_tuning_minimol_pprop/`. Smoke arm job 12037527 passed the
+`thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-pprop/`. Smoke arm job 12037527 passed the
 section-5 gate: `exp(score_pprop_ucb_log) = g(mean_pProp + kappa * SD_pProp)` to 8e-17 against
 the saved pProp passes. Arms: job 12037795 (kappa 0, K = 30/100/300/1000, four arms in 1:26:05
 on one H100 node), job 12037796 (kappa 2, K = 100/300). Steady-state step time 1.05 s, so

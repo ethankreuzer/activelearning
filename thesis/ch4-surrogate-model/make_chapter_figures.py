@@ -12,7 +12,7 @@ Outputs, one directory per chapter section, each figure as PNG (200 dpi):
   3_surrogate_context/   3_1_exactGP/   3_2_variational_gp/   3_3_model_selection/
 
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/make_chapter_figures.py [--only 3.13 3.16 ...]
+  .venv/bin/python thesis/ch4-surrogate-model/make_chapter_figures.py [--only 3.13 3.16 ...]
 
 Conventions shared by every figure
   * Title "Figure 3.N - ..." on top; every panel has an x-axis and a y-axis label with units.

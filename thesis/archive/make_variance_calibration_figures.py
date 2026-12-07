@@ -8,7 +8,7 @@ Reads only files already on disk, per arm:
 
 Writes <figure>.png to variance_calibration_figures/ beside this file.
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/make_variance_calibration_figures.py
+  .venv/bin/python thesis/archive/make_variance_calibration_figures.py
 """
 from __future__ import annotations
 

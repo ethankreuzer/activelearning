@@ -11,7 +11,7 @@ Writes restructured/gp_molformer_relabelled.csv with columns SMILES, y_old, y, r
 of cache/ampc/exact_dkl_top_n/gp_molformer_set.csv, and prints the checks.
 
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/restructured/relabel_gpmolformer.py
+  .venv/bin/python thesis/ch4-surrogate-model/4-1-gaussian-process/relabel_gpmolformer.py
 """
 from __future__ import annotations
 

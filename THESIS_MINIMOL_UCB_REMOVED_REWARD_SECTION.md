@@ -24,7 +24,7 @@ magnitude.
 *Description:* `K = R(p99)/R(median) = exp(β(r_p99 − r_median))`, so `β = ln K / (r_p99 − r_median)`;
 floor = the 5th percentile of the same distribution; one arm's actual β and floor
 (`arm_params.json`), alongside the GP arms' β for the same K.
-*Source:* `scripts/k_ladder_params.py`; `thesis/sf_activelearning/4_1_beta_tuning/K_selection.md`.
+*Source:* `scripts/k_ladder_params.py`; `thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/gp-arms/K_selection.md`.
 *Takeaway:* β has units of 1/nats and is meaningless across surrogates, while K is a reward ratio
 and is not — which is the only reason a MiniMol ladder and a GP ladder can be read on the same
 axis. The floor truncates the bottom of the log-score distribution and is a reward knob in its own

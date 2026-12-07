@@ -3,7 +3,7 @@
 
 Surrogates: ExactGP (prior on), PLL (prior on, 10k steps), ELBO (prior on, 10k steps); n=20,000.
 Sets: Validation (the 45,850-molecule acquisition slice, as in the old figures) and Prior (GP-Molformer).
-Writes only into restructured/3_4_gibbon/. Log GIBBON is plotted as saved (no log-score floor).
+Writes only into restructured/4-1-5-log-gibbon-distribution/. Log GIBBON is plotted as saved (no log-score floor).
 
 Outputs
   fig3_4_1_top100_enrichment.png
@@ -11,7 +11,7 @@ Outputs
   fig3_4_2_log_gibbon_distribution.png
 
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/restructured/make_section_3_4.py
+  .venv/bin/python thesis/ch4-surrogate-model/4-1-gaussian-process/make_section_4_1_5_gibbon.py
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ from activelearning.surrogate.eval_metrics import acquisition_enrichment  # noqa
 
 plt = old.plt
 AMPC = old.AMPC
-OUT = HERE / "3_4_gibbon"
+OUT = HERE / "4-1-5-log-gibbon-distribution"
 OUT.mkdir(parents=True, exist_ok=True)
 
 SURR = {

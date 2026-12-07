@@ -6,9 +6,9 @@
   fig3_1_3_exact_log_gibbon.png           raw log GIBBON distribution, prior off vs on (Validation, Prior)
   table3_1_2_exact_prior_contrast.csv/.md what the prior does and does not change
 
-All files go to restructured/3_1_configs/. ExactGP, 20k training molecules, pinned mean.
+All files go to restructured/4-1-6-justifying-configurations/. ExactGP, 20k training molecules, pinned mean.
 Run from the repo root:
-  .venv/bin/python thesis/surrogate_models/restructured/make_section_3_1.py
+  .venv/bin/python thesis/ch4-surrogate-model/4-1-gaussian-process/make_section_4_1_6_configs_exact.py
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ import gpmol_labels  # noqa: E402
 
 plt = old.plt
 AMPC = old.AMPC
-OUT = HERE / "3_1_configs"
+OUT = HERE / "4-1-6-justifying-configurations"
 OUT.mkdir(parents=True, exist_ok=True)
 
 ARM = {"off": "n20000_off_pinned", "on": "n20000_on_pinned"}
