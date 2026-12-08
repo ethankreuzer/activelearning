@@ -81,7 +81,7 @@ def finish(fig, name, title, note, handles):
 
 
 # ------------------------------------------------------------------ 3.3.1 allocation
-def fig_allocation():
+def fig_allocation(sets=("val", "gpmol")):
     """One figure per held-out set; left = whole set, right = enriched + hits (block != 0)."""
     from scipy.stats import gaussian_kde
     rng = np.random.default_rng(0)
@@ -96,36 +96,45 @@ def fig_allocation():
     lo = min(min(noise.values()), min(v.min() for v in lat.values())) / 3
     hi = max(max(noise.values()), max(v.max() for v in lat.values())) * 3
     half = 0.2  # maximum violin half-width in decades of the (log) x-axis
-    panels = [("whole", "whole set"), ("enr_hit", "enriched + hits (y ≥ 0.26)")]
-    for ds, dname in SETS:
+    panels = [("whole", "Whole set"), ("enr_hit", "pProp ≥ 3.5")]
+    for ds, _ in [x for x in SETS if x[0] in sets]:
         use = panels if ds == "val" else panels[:1]  # GP-Molformer has no usable enriched + hits (8 molecules after relabelling)
-        fig, axes = plt.subplots(1, len(use), figsize=(12.5 if len(use) == 2 else 6.8, 6.4), sharey=True, squeeze=False)
-        for ax, (sub, sname) in zip(axes[0], use):
-            for k in SURR:
-                lv = np.log10(lat[(k, ds, sub)])
-                kde = gaussian_kde(rng.choice(lv, size=min(len(lv), 30000), replace=False))
-                grid = np.linspace(lv.min(), lv.max(), 300)
-                w = half * kde(grid) / kde(grid).max()
-                xc = np.log10(noise[k])
-                ax.fill_betweenx(10 ** grid, 10 ** (xc - w), 10 ** (xc + w), color=COL[k], alpha=0.75, lw=1.0,
-                                 edgecolor="black", zorder=3)
-                ax.scatter(noise[k], med[(k, ds, sub)], s=70, color="white", edgecolor="black", linewidths=1.5, zorder=4)
-                ax.annotate(f"median {med[(k, ds, sub)]:.1e}", (10 ** (xc + half), med[(k, ds, sub)]),
-                            textcoords="offset points", xytext=(6, -3), fontsize=10.5, color="#333333")
-            ax.plot([lo, hi], [lo, hi], color="#888888", ls="--", lw=1.3, zorder=1)
-            ax.text(0.97, 0.93, "noise = latent", transform=ax.transAxes, ha="right", fontsize=10.5, color="#666666")
-            ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(lo, hi); ax.set_ylim(lo, hi)
-            old.lab(ax, "Learned likelihood noise variance σₙ²\n(score units², log scale)",
-                    "Latent variance of f(x), per molecule\n(score units², log scale)",
-                    f"{sname} (n = {cnt[(ds, sub)]:,})")
-            ax.tick_params(axis="y", labelleft=True)
-        tag = {"val": "a_validation", "gpmol": "b_gpmolformer"}[ds]
-        finish(fig, f"fig3_3_1{tag}_uncertainty_allocation.png",
-               f"Figure 3.3.1{tag[0]} — Noise vs latent variance on {dname}" + (": whole set and enriched + hits" if ds == "val" else ""),
-               "20k training molecules, lengthscale prior on; PLL and ELBO at 10,000 steps. Each violin is the density of the per-molecule "
-               "latent variance over the molecules in that panel (full range, same maximum width for every violin); the white dot is the "
-               "median. The noise variance is one value per model and sets the horizontal position. Dashed line: noise = latent. "
-               "Enriched + hits are molecules with true score y ≥ 0.26." + ("" if ds == "val" else " The enriched + hits panel is omitted here: after relabelling, GP-Molformer has 8 enriched molecules and no hits."), legend_handles("dot"))
+        # drawn at the printed width; title and explanation live in the LaTeX caption
+        with plt.rc_context({"font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8.5, "xtick.labelsize": 7.5,
+                             "ytick.labelsize": 7.5, "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
+            fig, axes = plt.subplots(1, len(use), figsize=(6.5 if len(use) == 2 else 3.6, 3.45), sharey=True,
+                                     squeeze=False, layout="constrained")
+            for ax, (sub, sname) in zip(axes[0], use):
+                for k in SURR:
+                    lv = np.log10(lat[(k, ds, sub)])
+                    kde = gaussian_kde(rng.choice(lv, size=min(len(lv), 30000), replace=False))
+                    grid = np.linspace(lv.min(), lv.max(), 300)
+                    w = half * kde(grid) / kde(grid).max()
+                    xc = np.log10(noise[k])
+                    ax.fill_betweenx(10 ** grid, 10 ** (xc - w), 10 ** (xc + w), color=COL[k], alpha=0.75, lw=0.6,
+                                     edgecolor="black", zorder=3)
+                    m = med[(k, ds, sub)]
+                    ax.scatter(noise[k], m, s=18, color="white", edgecolor="black", linewidths=0.9, zorder=4)
+                    exp = int(np.floor(np.log10(m)))
+                    ax.annotate(f"${m / 10 ** exp:.1f}\\times10^{{{exp}}}$", (10 ** (xc + half), m),
+                                textcoords="offset points", xytext=(2, -2.5), fontsize=6.5, color="#222222")
+                ax.plot([lo, hi], [lo, hi], color="#888888", ls="--", lw=0.9, zorder=1)
+                # label sits just under the diagonal, parallel to it
+                ax.text(5e-5, 2.2e-5, "noise = latent", rotation=45, rotation_mode="anchor", ha="center", va="center",
+                        fontsize=6.5, color="#555555")
+                ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlim(lo, hi); ax.set_ylim(lo, hi)
+                ax.set_aspect("equal", adjustable="box")
+                where = "Validation" if ds == "val" else "Prior"
+                title = f"Whole {where} set" if sub == "whole" else f"{where}, {sname}"
+                ax.set_title(f"{title} (n = {cnt[(ds, sub)]:,})")
+                ax.set_xlabel("Noise variance")
+            axes[0][0].set_ylabel("Latent variance of f(x)")
+            handles = [Line2D([], [], color=COL[k], marker="o", ls="", ms=6, label=SURR[k][0].split(",")[0]) for k in SURR]
+            fig.legend(handles=handles, loc="outside lower center", ncol=3, frameon=False, fontsize=8)
+            tag = {"val": "a_validation", "gpmol": "b_gpmolformer"}[ds]
+            fig.savefig(OUT / f"fig3_3_1{tag}_uncertainty_allocation.png", dpi=400)
+        plt.close(fig)
+        print("wrote", f"fig3_3_1{tag}_uncertainty_allocation.png")
     return med, noise
 
 
