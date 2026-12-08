@@ -31,8 +31,8 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 SURR = {
     "exact": ("ExactGP", AMPC / "exact_gp_sweep" / "n20000_on_pinned" / "eval"),
-    "pll": ("PLL, 10k steps", AMPC / "variational_gp_sweep" / "n20000_pll_on_s10000" / "eval"),
-    "elbo": ("ELBO, 10k steps", AMPC / "variational_gp_sweep" / "n20000_elbo_on_s10000" / "eval"),
+    "pll": ("PLL", AMPC / "variational_gp_sweep" / "n20000_pll_on_s10000" / "eval"),
+    "elbo": ("ELBO", AMPC / "variational_gp_sweep" / "n20000_elbo_on_s10000" / "eval"),
 }
 SETS = [("val", "Validation")]  # GP-Molformer dropped: after relabelling it has 8 enriched molecules and no hits
 COL = old.FAM_COL
@@ -113,32 +113,34 @@ def fig_3_2_1():
 
 # ------------------------------------------------------------------ Figure 3.2.2
 def fig_3_2_2():
+    """True value (y axis) against predicted mean (x axis), drawn at page width; title and notes live in the LaTeX caption."""
     lim = (-0.05, 0.70)
-    fig = plt.figure(figsize=(17.5, 6.4))
-    gs = fig.add_gridspec(1, 4, width_ratios=[1, 1, 1, 0.05], wspace=0.28)
-    hb = None
-    for ci, (key, (name, _)) in enumerate(SURR.items()):
-        ax = fig.add_subplot(gs[0, ci])
-        d = load(key, "val", ["y", "mean"])
-        hb = ax.hexbin(d.y, d["mean"], gridsize=70, extent=(*lim, *lim), mincnt=1, cmap="viridis",
-                       norm=LogNorm(vmin=1, vmax=3000), linewidths=0.2)
-        for x in (BULK_MAX, HIT_MIN):
-            ax.axvline(x, color="#888888", ls=":", lw=1.4, zorder=2)
-        rmse = float(np.sqrt(np.mean((d.y - d["mean"]) ** 2)))
-        rho = float(spearmanr(d.y, d["mean"])[0])
-        ax.text(0.04, 0.96, f"RMSE {rmse:.3f}\nSpearman ρ {rho:.3f}\nmax prediction {d['mean'].max():.2f}",
-                transform=ax.transAxes, ha="left", va="top", fontsize=11.5,
-                bbox=dict(fc="white", ec="#CCCCCC", boxstyle="round,pad=0.25"), zorder=5)
-        ax.plot(lim, lim, color="#CC3311", lw=1.2, ls="--", zorder=4)
-        ax.set_xlim(*lim); ax.set_ylim(*lim); ax.set_aspect("equal", adjustable="box")
-        old.lab(ax, "True score y", "Predicted mean score", name)
-    cax = fig.add_subplot(gs[0, 3])
-    fig.colorbar(hb, cax=cax).set_label("Molecules per bin (log)")
-    cax._no_axes_labels = True
-    fig = _finish(fig, "Figure 3.2.2 — Predicted vs true score on Validation, one panel per surrogate", None,
-                  "Validation set (about 231k molecules), 20k training molecules, lengthscale prior on. Dashed red line: predicted = true. "
-                  "Dotted verticals mark the enriched (y ≥ 0.26) and hit (y ≥ 0.52) bands. Same axes and colour scale in every panel.")
-    fig.savefig(OUT / "fig3_2_2_predicted_vs_true.png", dpi=200, bbox_inches="tight")
+    with plt.rc_context({"font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8.5, "xtick.labelsize": 7.5,
+                         "ytick.labelsize": 7.5, "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
+        fig, axes = plt.subplots(1, 3, figsize=(6.5, 2.35), sharex=True, sharey=True, layout="constrained")
+        for ax, (key, (name, _)) in zip(axes, SURR.items()):
+            d = load(key, "val", ["y", "mean"])
+            hb = ax.hexbin(d["mean"], d.y, gridsize=70, extent=(*lim, *lim), mincnt=1, cmap="viridis",
+                           norm=LogNorm(vmin=1, vmax=3000), linewidths=0.2)
+            for t in (BULK_MAX, HIT_MIN):
+                ax.axhline(t, color="#666666", lw=0.8, zorder=2)
+            ax.plot(lim, lim, color="#CC3311", lw=1.0, ls="--", zorder=4)
+            rmse = float(np.sqrt(np.mean((d.y - d["mean"]) ** 2)))
+            r2 = 1.0 - rmse ** 2 / float(np.var(d.y))
+            rho = float(spearmanr(d.y, d["mean"])[0])
+            ax.text(0.97, 0.03, f"$R^2$ {r2:.3f}\nRMSE {rmse:.3f}\nSpearman ρ {rho:.3f}",
+                    transform=ax.transAxes, ha="right", va="bottom", fontsize=5.5,
+                    bbox=dict(fc="white", ec="#CCCCCC", lw=0.6, boxstyle="round,pad=0.2"), zorder=5)
+            ax.set_xlim(*lim); ax.set_ylim(*lim); ax.set_aspect("equal", adjustable="box")
+            ax.set_xticks([0.0, 0.2, 0.4, 0.6]); ax.set_yticks([0.0, 0.2, 0.4, 0.6])
+            ax.set_title(name)
+            ax.set_xlabel("Predicted mean")
+        axes[0].set_ylabel("True binding probability y")
+        for t, text in ((BULK_MAX, "pProp ≥ 3.5"), (HIT_MIN, "pProp ≥ 5")):
+            axes[0].text(-0.035, t + 0.008, text, fontsize=6.5, color="#222222", va="bottom", zorder=5,
+                         bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
+        fig.colorbar(hb, ax=axes, shrink=0.8, pad=0.015, extend="max").set_label("Number of molecules")
+        fig.savefig(OUT / "fig3_2_2_predicted_vs_true.png", dpi=400)
     plt.close(fig)
     print("wrote fig3_2_2_predicted_vs_true.png")
 
