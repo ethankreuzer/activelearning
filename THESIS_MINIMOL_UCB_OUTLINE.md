@@ -296,40 +296,43 @@ stated; section 5 explains why.
 ### 4.1 Does κ change the ranking?
 
 **Table 4.1 — does κ change the reward ranking on pProp?** The
-labelled screen ranked by the reward score `g(mean + κ·σ)`, with overlap against the κ = 0 top N,
-the mean σ of the picks, and the number of molecules whose `mean + κ·σ` passes the peak of `g`
-(pProp 6.32), as a mean of two seeds. Table 4.2 and figure 4.1 rank by `mean + κ·σ` *without* `g`,
-so at large κ they do not describe the reward.
+labelled screen ranked by the reward score `g(mean + κ·σ)`, with overlap against the κ = 0 top N
+and the average σ of the picks, as a mean of two seeds. Figure 4.1 ranks by `mean + κ·σ` *without*
+`g`, so at large κ it does not describe the reward.
 
 | κ | 0 | 1 | 2 | 3 | 5 | 10 | 20 | 50 |
 |---|---|---|---|---|---|---|---|---|
 | overlap, top 10k | 100% | 98.5% | 96.9% | 95.1% | 89.8% | 2.2% | 0.0% | 0.0% |
 | overlap, top 25k | 100% | 97.8% | 95.4% | 92.8% | 87.7% | 44.8% | 1.2% | 0.0% |
-| mean σ of top 10k | 0.227 | 0.228 | 0.230 | 0.232 | 0.237 | 0.260 | 0.193 | 0.106 |
-| molecules past the peak | 0 | 0 | 0 | 147 | 3,510 | 18,282 | 93,058 | 166,968 |
+| average σ of top 10k | 0.227 | 0.228 | 0.230 | 0.232 | 0.237 | 0.260 | 0.193 | 0.106 |
 
-*Takeaway:* At small κ the ranking shifts slightly towards higher σ, but from κ = 3 `g` turns over
-and penalises the most optimistic molecules.
+**Too large a κ penalises uncertain molecules.** `g` rises only up to pProp 6.32 and then falls, so
+once `mean + κ·σ` passes that point a larger bonus *lowers* the score. No screen molecule passes it
+at κ ≤ 2; 147 do at κ = 3 and 18,282 at κ = 10, where the top picks are largely replaced and by
+κ = 20 the picks have *lower* σ than at κ = 0. This bounds the usable κ from above.
+
+*Takeaway:* Small κ shifts the ranking slightly towards higher σ; large κ pushes molecules past the
+peak of `g` and defeats the purpose of the bonus.
 
 *Source:* `4-2-mcdropout-minimol-ucb/7_1_does_kappa_change_ranking/kappa_ranking_pprop.py` and the
 CSV beside it.
 
 ### 4.2 Does that find more hits?
 
-**Table 4.2 — hits at 25k against κ = 0, both thresholds, both seeds.** The 230,887-molecule screen
-ranked by `mean + κ·SD_pProp`, the top 25,000 taken and true hits counted, as a change relative to
-κ = 0. Among molecules at pProp ≥ 3.5 the mean's own Spearman against truth is only 0.645, so there
-is little headroom for a correction term of any kind.
+**Table 4.2 — hits in the top 25k by κ, both thresholds, mean of two seeds.** The 230,887-molecule
+screen ranked by the reward score `g(mean + κ·SD_pProp)`, the top 25,000 taken and true hits counted.
+Counts are averaged over two surrogate seeds and rounded to whole molecules. Among molecules at
+pProp ≥ 3.5 the mean's own Spearman against truth is only 0.645, so there is little headroom for a
+correction term of any kind.
 
-| vs κ = 0 | κ 1 | κ 2 | κ 3 | κ 5 | κ 10 |
-|---|---|---|---|---|---|
-| pProp ≥ 5, seed 0 | +0.42% | +0.77% | **+0.81%** | +0.28% | −2.7% |
-| pProp ≥ 5, seed 1 | +0.52% | +0.82% | **+0.89%** | +0.41% | — |
-| pProp ≥ 3.5, seed 0 | +0.33% | **+0.52%** | +0.29% | −1.17% | −5.9% |
-| pProp ≥ 3.5, seed 1 | +0.44% | **+0.51%** | +0.23% | −1.27% | — |
+| true hits in top 25k | κ 0 | κ 1 | κ 2 | κ 3 | κ 5 | κ 10 |
+|---|---|---|---|---|---|---|
+| pProp ≥ 5 | 14,006 | 14,072 | 14,117 | **14,125** | 14,054 | 4,838 |
+| pProp ≥ 3.5 | 20,864 | 20,945 | **20,972** | 20,918 | 20,610 | 11,819 |
 
-*Takeaway:* The pProp scale does not rescue κ: the best gain is under 1% and the effect is negative
-by κ = 10.
+*Takeaway:* The pProp scale does not rescue κ: the best gain over κ = 0 is about 110 molecules at
+either threshold (under 1%), and by κ = 10 hits collapse as molecules are pushed past the peak of
+`g` (section 4.1).
 
 *Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.3, from
 `data/surrogate_v1/pprop/ampc_val_screen_232k_labelled.csv` merged with
