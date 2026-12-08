@@ -142,25 +142,34 @@ def fig_allocation(sets=("val", "gpmol")):
 def fig_calibration():
     nominal = np.linspace(0.0, 1.0, 101)
     zq = norm.ppf(0.5 + nominal / 2)  # central interval half-width in SDs
-    fig, axes = plt.subplots(1, 2, figsize=(12.5, 6.2))
     cov90 = {}
-    for ax, (ds, dname) in zip(axes, SETS):
-        ax.plot([0, 1], [0, 1], color="#444444", ls="--", lw=1.6, zorder=1)
-        for k in SURR:
-            d = load(k, ds, ["y", "mean", "std_total"])
-            absz = np.abs((d.y - d["mean"]).to_numpy() / d.std_total.to_numpy())
-            emp = np.array([(absz <= q).mean() for q in zq])
-            ax.plot(nominal, emp, color=COL[k], lw=2.8, zorder=3)
-            cov90[(k, ds)] = float(emp[90])
-        ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.set_aspect("equal", adjustable="box")
-        ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
-        ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
-        old.lab(ax, "Nominal coverage of the central interval", "Empirical coverage", dname)
-    finish(fig, "fig3_3_2_calibration_curve.png",
-           "Figure 3.3.2 — Calibration of the total-variance intervals, three surrogates",
-           "Gaussian predictive N(mean, σ²_total), where σ²_total is latent plus noise variance. Each curve is the fraction of molecules "
-           "inside the central interval at every nominal level from 0 to 100%. The dashed diagonal is perfect calibration; below it the "
-           "intervals are too narrow, above it too wide.", legend_handles())
+    panels = [("val", False, "Validation set"), ("val", True, "Validation, pProp ≥ 3.5"), ("gpmol", False, "Prior set")]
+    # drawn at the printed width; title and explanation live in the LaTeX caption
+    with plt.rc_context({"font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8.5, "xtick.labelsize": 7.5,
+                         "ytick.labelsize": 7.5, "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
+        fig, axes = plt.subplots(1, 3, figsize=(6.5, 2.65), sharey=True, layout="constrained")
+        for ax, (ds, top_only, title) in zip(axes, panels):
+            ax.plot([0, 1], [0, 1], color="#444444", ls="--", lw=0.9, zorder=1)
+            for k in SURR:
+                d = load(k, ds, ["y", "mean", "std_total", "block"])
+                if top_only:
+                    d = d[d.block != 0]  # enriched + hits
+                absz = np.abs((d.y - d["mean"]).to_numpy() / d.std_total.to_numpy())
+                emp = np.array([(absz <= q).mean() for q in zq])
+                ax.plot(nominal, emp, color=COL[k], lw=1.6, zorder=3)
+                cov90[(k, title)] = float(emp[90])
+            ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.set_box_aspect(1)
+            ax.set_xticks([0, 0.5, 1]); ax.set_yticks([0, 0.2, 0.4, 0.6, 0.8, 1])
+            ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+            ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}"))
+            ax.set_title(title, fontsize=8.5)
+            ax.set_xlabel("Nominal coverage")
+        axes[0].set_ylabel("Empirical coverage")
+        handles = [Line2D([], [], color=COL[k], lw=1.6, label=SURR[k][0].split(",")[0]) for k in SURR]
+        fig.legend(handles=handles, loc="outside lower center", ncol=3, frameon=False, fontsize=8)
+        fig.savefig(OUT / "fig3_3_2_calibration_curve.png", dpi=400)
+    plt.close(fig)
+    print("wrote fig3_3_2_calibration_curve.png")
     return cov90
 
 
