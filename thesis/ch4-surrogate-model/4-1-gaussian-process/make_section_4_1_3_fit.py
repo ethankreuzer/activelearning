@@ -15,7 +15,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib.colors import LogNorm
-from matplotlib.lines import Line2D
 from scipy.stats import rankdata, spearmanr
 
 HERE = Path(__file__).resolve().parent
@@ -152,52 +151,40 @@ def load_gpmol(key):
 
 
 def fig_3_2_2b():
-    """Predicted vs true on GP-Molformer, one panel per surrogate. x = log10 of the true score; the dashed curve is predicted = true."""
-    xlim, ylim = (-5.4, -0.3), (-0.08, 0.46)
-    fig = plt.figure(figsize=(17.5, 6.4))
-    gs = fig.add_gridspec(1, 4, width_ratios=[1, 1, 1, 0.05], wspace=0.28)
-    hb = None
+    """True value (y axis, log scale) against predicted mean (x axis) on GP-Molformer; the dashed curve is predicted = true."""
+    xlim, ylim = (-0.08, 0.46), (-5.4, -0.3)  # ylim is log10 of the true value
     stats = {}
-    for ci, (key, (name, _)) in enumerate(SURR.items()):
-        ax = fig.add_subplot(gs[0, ci])
-        d = load_gpmol(key)
-        lx = np.log10(d.y.to_numpy())
-        hb = ax.hexbin(lx, d["mean"], gridsize=70, extent=(*xlim, *ylim), mincnt=1, cmap="viridis", norm=LogNorm(vmin=1, vmax=3000), linewidths=0.2)
-        xs = np.linspace(*xlim, 200)
-        ax.plot(xs, 10 ** xs, color="#CC3311", lw=1.4, ls="--", zorder=4)
-        rmse = float(np.sqrt(np.mean((d.y - d["mean"]) ** 2)))
-        rho = float(spearmanr(d.y, d["mean"])[0])
-        stats[key] = (round(rmse, 3), round(rho, 3), round(float(d["mean"].max()), 2))
-        ax.text(0.04, 0.96, f"RMSE {rmse:.3f}\nSpearman ρ {rho:.3f}\nmax prediction {d['mean'].max():.2f}", transform=ax.transAxes, ha="left",
-                va="top", fontsize=11.5, bbox=dict(fc="white", ec="#CCCCCC", boxstyle="round,pad=0.25"), zorder=5)
-        ax.set_xlim(*xlim); ax.set_ylim(*ylim)
-        ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"1e{int(round(v))}"))
-        old.lab(ax, "True score y (log scale)", "Predicted mean score", name)
-    cax = fig.add_subplot(gs[0, 3])
-    fig.colorbar(hb, cax=cax).set_label("Molecules per bin (log)")
-    cax._no_axes_labels = True
-    fig = _finish(fig, "Figure 3.2.2b — Predicted vs true score on GP-Molformer, one panel per surrogate", None,
-                  "GP-Molformer set (83,811 molecules) with corrected labels, 20k training molecules, lengthscale prior on. The x-axis is the true "
-                  "score on a log scale because the corrected scores span five decades. Dashed red curve: predicted = true. Same axes and colour "
-                  "scale in every panel.", extra=0.6)
-    fig.savefig(OUT / "fig3_2_2b_gpmolformer_predicted_vs_true.png", dpi=200, bbox_inches="tight")
+    with plt.rc_context({"font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8.5, "xtick.labelsize": 7.5,
+                         "ytick.labelsize": 7.5, "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
+        fig, axes = plt.subplots(1, 3, figsize=(6.5, 2.6), sharex=True, sharey=True, layout="constrained")
+        for ax, (key, (name, _)) in zip(axes, SURR.items()):
+            d = load_gpmol(key)
+            y = d.y.to_numpy()
+            hb = ax.hexbin(d["mean"], np.log10(y), gridsize=70, extent=(*xlim, *ylim), mincnt=1, cmap="viridis",
+                           norm=LogNorm(vmin=1, vmax=3000), linewidths=0.2)
+            ax.axhline(np.log10(BULK_MAX), color="#666666", lw=0.8, zorder=2)
+            ys = np.linspace(*ylim, 300)
+            ax.plot(10 ** ys, ys, color="#CC3311", lw=1.0, ls="--", zorder=4)
+            rmse = float(np.sqrt(np.mean((y - d["mean"]) ** 2)))
+            rho = float(spearmanr(y, d["mean"])[0])
+            stats[key] = (round(rmse, 3), round(rho, 3))
+            ax.text(0.97, 0.03, f"RMSE {rmse:.3f}\nSpearman ρ {rho:.3f}", transform=ax.transAxes,
+                    ha="right", va="bottom", fontsize=5.5,
+                    bbox=dict(fc="white", ec="#CCCCCC", lw=0.6, boxstyle="round,pad=0.2"), zorder=5)
+            ax.set_xlim(*xlim); ax.set_ylim(*ylim)
+            ax.set_xticks([0.0, 0.2, 0.4])
+            ax.yaxis.set_major_locator(plt.MultipleLocator(1))
+            ax.yaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"$10^{{{int(round(v))}}}$"))
+            ax.set_title(name)
+            ax.set_xlabel("Predicted mean")
+        axes[0].set_ylabel("True binding probability y")
+        axes[0].text(-0.07, np.log10(BULK_MAX) - 0.08, "pProp ≥ 3.5", fontsize=6.5, color="#222222", va="top", zorder=5,
+                     bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85))
+        fig.colorbar(hb, ax=axes, shrink=0.8, pad=0.015, extend="max").set_label("Number of molecules")
+        fig.savefig(OUT / "fig3_2_2b_gpmolformer_predicted_vs_true.png", dpi=400)
     plt.close(fig)
     print("wrote fig3_2_2b_gpmolformer_predicted_vs_true.png")
     return stats
-
-
-def _finish(fig, title, handles, note, extra=0.0):
-    w, h = fig.get_size_inches()
-    bottom = (0.3 + extra + (0.4 if handles else 0) + 0.2 * (len(note) // 150 + 1)) / h
-    fig.suptitle(title, fontsize=19, fontweight="bold", y=0.995)
-    fig.tight_layout(rect=(0, bottom, 1, 1))
-    if extra:  # tight_layout ignores the colour-bar axes, so set the bottom margin explicitly
-        fig.subplots_adjust(bottom=bottom + 0.09)
-    if handles:
-        fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False,
-                   bbox_to_anchor=(0.5, 0.2 * (len(note) // 150 + 1) / h + 0.02), fontsize=13)
-    fig.text(0.01, 0.08 / h, note, fontsize=10.5, color="#444444", va="bottom", ha="left", wrap=True)
-    return fig
 
 
 if __name__ == "__main__":
@@ -205,4 +192,4 @@ if __name__ == "__main__":
     print(md(t))
     fig_3_2_1()
     fig_3_2_2()
-    print("GP-Molformer (rmse, spearman, max pred):", fig_3_2_2b())
+    print("GP-Molformer (rmse, spearman):", fig_3_2_2b())
