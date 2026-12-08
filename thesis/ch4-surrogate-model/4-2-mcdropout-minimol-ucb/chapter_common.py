@@ -81,6 +81,19 @@ def screen_predictions(seed: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             np.sqrt(stored["variance"].to_numpy(float)))
 
 
+def top_weights(score: np.ndarray, n: int) -> np.ndarray:
+    """Each molecule's chance of being in the top `n` when ties are broken at random.
+
+    The cap at the peak of `g` ties molecules, so at large kappa an ordinary sort would let file
+    order decide the picks. Weights sum to `n`.
+    """
+    edge = np.partition(score, -n)[-n]
+    above, tied = score > edge, score == edge
+    weights = above.astype(float)
+    weights[tied] = (n - above.sum()) / tied.sum()
+    return weights
+
+
 def save(fig, path: Path) -> None:
     """Write a figure beside its script and say so."""
     path.parent.mkdir(parents=True, exist_ok=True)

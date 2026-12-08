@@ -17,7 +17,7 @@ _TABLE = np.exp(_GRID) / 1000.0
 
 
 class _Surrogate:
-    """The three methods the acquisition requires, with fixed draws."""
+    """The four methods the acquisition requires, with fixed draws."""
 
     def __init__(self, pprop_passes=None):
         self.training_calls = 0
@@ -37,6 +37,9 @@ class _Surrogate:
 
     def to_y_double(self, pprop):
         return np.interp(pprop, _GRID, _TABLE)
+
+    def peak_pprop(self):
+        return float(_GRID[-1])
 
 
 CANDIDATES = [Candidate(x="C"), Candidate(x="CCO")]
@@ -81,6 +84,26 @@ def test_kappa_raises_the_score_monotonically():
     scores = [_updated(k)[0].score(CANDIDATES) for k in (0.0, 1.0, 5.0)]
     for lower, higher in zip(scores, scores[1:]):
         assert all(h > l for l, h in zip(lower, higher))
+
+
+class _PeakedSurrogate(_Surrogate):
+    """A mapping that rises to pProp 3 and then falls, as the real one does past its peak."""
+
+    def to_y_double(self, pprop):
+        return np.exp(-((np.asarray(pprop) - 3.0) ** 2))
+
+    def peak_pprop(self):
+        return 3.0
+
+
+@pytest.mark.parametrize("method", ["score", "score_with_log"])
+def test_the_bonus_is_capped_at_the_peak_so_it_never_lowers_a_score(method):
+    # Means 2 and 3, SD 1 each: kappa 5 puts both far past the peak.
+    acquisition = MCDropoutPPropUCB(kappa=5.0)
+    acquisition.update(_PeakedSurrogate())
+    result = getattr(acquisition, method)(CANDIDATES)
+    values = result if method == "score" else result[0]
+    assert values == pytest.approx([1.0, 1.0])
 
 
 def test_a_rejected_molecule_scores_zero_so_its_log_is_minus_infinity():

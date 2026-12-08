@@ -1,6 +1,6 @@
 """Figure 8.1: kappa on the labelled screen, where the answer is known.
 
-Rank the 230,887-molecule screen by `mean + kappa * SD` on **pProp**, take the top 25,000, count
+Rank the 230,887-molecule screen by `min(mean + kappa * SD, peak of g)` on **pProp** (ties broken at random), take the top 25,000, count
 true hits. This is the measurement kappa = 2 was chosen on: it uses labels, and it uses the
 molecules the question is actually about -- unlike the prior-set overlap criterion it replaced.
 Both surrogate seeds, both hit definitions.
@@ -16,19 +16,22 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from chapter_common import save, screen_predictions  # noqa: E402
+from chapter_common import hit_rate_table, save, screen_predictions, top_weights  # noqa: E402
 
 KAPPAS = np.array([0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10])
 SEEDS = ["seed0", "seed1"]
 N_PICK = 25_000
 THRESHOLDS = [(5.0, "#4C72B0"), (3.5, "#DD8452")]
 
+grid, table = hit_rate_table()
+peak = grid[np.argmax(table)]
+
 curves = {}
 for seed in SEEDS:
     truth, mean, sd = screen_predictions(seed)
     for edge, _ in THRESHOLDS:
         hit = truth >= edge
-        counts = [int(hit[np.argsort(-(mean + k * sd))[:N_PICK]].sum()) for k in KAPPAS]
+        counts = [top_weights(np.minimum(mean + k * sd, peak), N_PICK)[hit].sum() for k in KAPPAS]
         curves[(seed, edge)] = np.array(counts, dtype=float)
         print(f"{seed} >= {edge}: " +
               "  ".join(f"k{k:g} {c:,.0f}" for k, c in zip(KAPPAS, counts)))

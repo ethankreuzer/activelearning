@@ -203,6 +203,7 @@ cat > "${OUTPUT_DIR}/arm_params.json" <<JSON
   "arm": "${ARM}",
   "surrogate": "${SURROGATE_LABEL}",
   "kappa": ${KAPPA},
+  "score_cap": "peak of g",
   "train_passes": 50,
   "pool_passes": 100,
   "noise_std": ${NOISE_STD},
@@ -238,7 +239,7 @@ cp src/activelearning/applications/molecules/mc_dropout_minimol.py \
   src/activelearning/acquisition/mc_pprop_ucb.py \
   jobs/k_ladder_minimol_pprop_mila.sh "${BASE_CONFIG}" "${OUTPUT_DIR}/code/" 2>/dev/null || true
 
-export WANDB_NOTES="${DESALT_NOTE}K-LADDER arm ${ARM}, on Mila, WITHOUT DOCKING: one active-learning round training the S3-GFN policy against UCB formed ON THE pProp SCALE, g(mean_pProp + ${KAPPA} * SD_pProp) with the hit-rate model applied ONCE, of a frozen MC-dropout MiniMol surrogate, T=50 for the reward and T=100 for the final pool. log R = beta * log UCB with K=${K}, beta=${BETA}, floor ${LOG_SCORE_FLOOR}. ORACLE IS A STUB: ignore every y-derived number. Sampler seed and runtime seed are both ${SEED}. Kappa is NOT comparable with a y-scale arm's. Plan: MINIMOL_UCB_KLADDER_PLAN.md section 7."
+export WANDB_NOTES="${DESALT_NOTE}K-LADDER arm ${ARM}, on Mila, WITHOUT DOCKING: one active-learning round training the S3-GFN policy against UCB formed ON THE pProp SCALE, g(min(mean_pProp + ${KAPPA} * SD_pProp, peak of g)) with the hit-rate model applied ONCE, of a frozen MC-dropout MiniMol surrogate, T=50 for the reward and T=100 for the final pool. log R = beta * log UCB with K=${K}, beta=${BETA}, floor ${LOG_SCORE_FLOOR}. ORACLE IS A STUB: ignore every y-derived number. Sampler seed and runtime seed are both ${SEED}. Kappa is NOT comparable with a y-scale arm's. Plan: MINIMOL_UCB_KLADDER_PLAN.md section 7."
 printf '%s\n' "${WANDB_NOTES}" > "${OUTPUT_DIR}/arm_description.txt"
 
 python scripts/run_with_sigterm_flush.py "${BASE_CONFIG}" "${OVERRIDES[@]}"

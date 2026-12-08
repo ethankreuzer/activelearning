@@ -22,7 +22,8 @@
 
 set -uo pipefail
 cd "${HOME}/activelearning"
-mkdir -p slurm_logs
+LOG_DIR="${LOG_DIR:-slurm_logs}"
+mkdir -p slurm_logs "${LOG_DIR}"
 nvidia-smi --query-gpu=index,name,memory.total --format=csv
 
 ARMS="${ARMS:-0:30:42 0:100:42 0:300:42 0:1000:42}"
@@ -44,7 +45,7 @@ export OMP_NUM_THREADS=8
 run_arm() {
   local kappa="$1" k="$2" seed="$3" gpu="$4"
   local arm="kladder_minimol-pprop-ucb${kappa}-desalt_K${k}_s${seed}_steps5000"
-  local log="slurm_logs/klm_pprop_${SLURM_JOB_ID}_ucb${kappa}_K${k}_s${seed}.log"
+  local log="${LOG_DIR}/klm_pprop_${SLURM_JOB_ID}_ucb${kappa}_K${k}_s${seed}.log"
   local status=0
   CUDA_VISIBLE_DEVICES="${gpu}" bash jobs/k_ladder_minimol_pprop_mila.sh \
     "${kappa}" "${k}" "${seed}" > "${log}" 2>&1 || status=$?

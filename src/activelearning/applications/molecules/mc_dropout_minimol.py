@@ -323,6 +323,11 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         """Map pProp to ``y`` without downcasting; for scores derived from the moments."""
         return np.interp(pprop, *self.y_table())
 
+    def peak_pprop(self) -> float:
+        """Return the pProp at which the ``pProp -> y`` mapping is largest."""
+        grid, table = self.y_table()
+        return float(grid[np.argmax(table)])
+
     # -- internals ------------------------------------------------------------
 
     def _y_of(self, pprop: np.ndarray) -> np.ndarray:

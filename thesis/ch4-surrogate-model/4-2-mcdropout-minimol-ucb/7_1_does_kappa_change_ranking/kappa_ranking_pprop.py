@@ -1,7 +1,7 @@
 """Table 7.1b: does kappa change which validation-screen molecules the reward ranks highest?
 
 Score every molecule of the 230,887-molecule screen with the pProp-scale UCB reward,
-`g(mean + kappa * SD)`, and compare the top N with the kappa = 0 top N. Writes
+`g(min(mean + kappa * SD, peak of g))`, ties broken at random, and compare the top N with the kappa = 0 top N. Writes
 `kappa_ranking_pprop.csv` beside this script.
 
 Usage: python kappa_ranking_pprop.py
@@ -13,32 +13,29 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from chapter_common import hit_rate_table, screen_predictions  # noqa: E402
+from chapter_common import hit_rate_table, screen_predictions, top_weights  # noqa: E402
 
 KAPPAS = [0, 1, 2, 3, 5, 10, 20, 50]
 grid, table = hit_rate_table()
 peak = grid[np.argmax(table)]
 
 
-def top(score, n):
-    return np.argsort(-score, kind="stable")[:n]
-
-
 rows = []
 for seed in ["seed0", "seed1"]:
     truth, mean, sd = screen_predictions(seed)
     for n in [10_000, 25_000]:
-        base = top(np.interp(mean, grid, table), n)
+        base = top_weights(np.interp(np.minimum(mean, peak), grid, table), n)
         for k in KAPPAS:
             ucb = mean + k * sd
-            picks = top(np.interp(ucb, grid, table), n)
+            w = top_weights(np.interp(np.minimum(ucb, peak), grid, table), n)
             rows.append(dict(seed=seed, n=n, kappa=k,
-                             overlap=np.intersect1d(base, picks).size / n,
-                             mean_sd=sd[picks].mean(),
-                             hits5=int((truth[picks] >= 5).sum()),
+                             overlap=(base * w).sum() / n,
+                             mean_sd=(sd * w).sum() / n,
+                             hits5=(w * (truth >= 5)).sum(),
+                             hits35=(w * (truth >= 3.5)).sum(),
                              above_peak=int((ucb > peak).sum())))
 out = pd.DataFrame(rows)
 out.to_csv(Path(__file__).resolve().parent / "kappa_ranking_pprop.csv", index=False)
 print(f"g peaks at pProp {peak:.3f}")
 print(out.to_string(index=False))
-print(out.groupby(["n", "kappa"])[["overlap", "mean_sd", "hits5", "above_peak"]].mean().to_string())
+print(out.groupby(["n", "kappa"])[["overlap", "mean_sd", "hits5", "hits35", "above_peak"]].mean().to_string())

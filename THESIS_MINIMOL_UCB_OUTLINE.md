@@ -1,6 +1,6 @@
 # Thesis outline: the MC-dropout MiniMol surrogate and its UCB reward
 
-Outline only. Ten sections, each with a **Purpose**, numbered subsections and a **Conclusion**.
+Outline only. Eight sections, each with a **Purpose**, numbered subsections and a **Conclusion**.
 Each figure or table gets a short description, a one-line takeaway and its source. Tables already
 computed are reproduced in full; the rest are only specified here, so their descriptions are
 deliberately thin and their numbers stay in the sources until the figures are final.
@@ -15,7 +15,7 @@ training, replays). Governing design docs: `MINIMOL_UCB_KLADDER_PLAN.md` and
 
 Companion still to write: a MiniMol `K_selection.md` matching the GP arms'
 `thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/gp-arms/K_selection.md`,
-the natural home for the prose behind sections 6 and 8.
+the natural home for the prose behind sections 5 and 7.
 
 ---
 
@@ -44,7 +44,7 @@ reason to try a neural network. This is a hypothesis, not an established result.
 Prose only. Active learning should not only exploit what the model already believes, since the model
 can be wrong in regions it has not seen. UCB, `mean + κ·σ`, is the simplest way to add this: the mean
 stays in charge and κ states explicitly how much the uncertainty counts. Whether it helps is tested
-against a greedy baseline (sections 7 and 8).
+against a greedy baseline (sections 6 and 7).
 
 MC dropout supplies σ. MiniMol already has dropout layers, so one trained model gives an uncertainty
 estimate with no architectural change, where an ensemble would mean training several. Keeping dropout
@@ -159,7 +159,7 @@ sampler and loss together.
 **Table 2.5 — the sweep's spread, and the chosen run against it.** Quantiles over the 84 scored
 runs of sweep `6b17tucr` for the objective, screen R², tail Spearman and bias on hits; then run
 `33upc4hk`'s 14 metrics with its rank out of 84 and the sweep median. Every run underpredicts hits,
-the bias that reappears as the surrogate's ceiling in section 6.3.
+the bias that reappears as the surrogate's ceiling in section 5.3.
 
 *Takeaway:* The top is flat within seed noise, and `33upc4hk` was taken at rank 6 for its tail
 metrics rather than its bulk R².
@@ -291,28 +291,30 @@ These frame every κ result that follows.
 
 **Purpose.** Choose the UCB weight κ against labels: whether it changes the ranking, whether that finds
 more hits, and whether the answer survives retraining. Scores here are on the pProp scale unless
-stated; section 5 explains why.
+stated; section 5.6 explains why.
 
 ### 4.1 Does κ change the ranking?
 
-**Table 4.1 — does κ change the reward ranking on pProp?** The
-labelled screen ranked by the reward score `g(mean + κ·σ)`, with overlap against the κ = 0 top N
-and the average σ of the picks, as a mean of two seeds. Figure 4.1 ranks by `mean + κ·σ` *without*
-`g`, so at large κ it does not describe the reward.
+**The cap.** `g` rises only up to pProp 6.32 and then falls, so without a limit a large enough bonus
+*lowers* a molecule's score. The score is therefore capped at the peak,
+`a = g(min(mean + κ·σ, 6.32))`, so the uncertainty bonus can raise a score but never lower it.
+Molecules at the cap tie, and ties are broken at random (the values reported are expectations).
+Tables 4.1 and 4.2 and Figure 4.1 use the cap; the replay of section 4.3 and the results of
+section 5 were computed without it. At κ = 2 no screen molecule passes the peak under the
+initial surrogate, though some do after retraining (at most 151 in rounds 2–3 of the replay).
+
+**Table 4.1 — does κ change the reward ranking on pProp?** The labelled screen ranked by the capped
+score, with overlap against the κ = 0 top N and the average σ of the picks, as a mean of two seeds.
 
 | κ | 0 | 1 | 2 | 3 | 5 | 10 | 20 | 50 |
 |---|---|---|---|---|---|---|---|---|
-| overlap, top 10k | 100% | 98.5% | 96.9% | 95.1% | 89.8% | 2.2% | 0.0% | 0.0% |
-| overlap, top 25k | 100% | 97.8% | 95.4% | 92.8% | 87.7% | 44.8% | 1.2% | 0.0% |
-| average σ of top 10k | 0.227 | 0.228 | 0.230 | 0.232 | 0.237 | 0.260 | 0.193 | 0.106 |
+| overlap, top 10k | 100% | 98.5% | 96.9% | 95.1% | 90.8% | 54.7% | 10.7% | 6.0% |
+| overlap, top 25k | 100% | 97.8% | 95.4% | 92.8% | 87.7% | 77.3% | 26.8% | 15.0% |
+| average σ of top 10k | 0.227 | 0.228 | 0.230 | 0.232 | 0.237 | 0.254 | 0.231 | 0.200 |
+| screen molecules with mean + κ·σ > 6.32 (of 230,887) | 0 | 0 | 0 | 147 | 3,510 | 18,282 | 93,058 | 166,968 |
 
-**Too large a κ penalises uncertain molecules.** `g` rises only up to pProp 6.32 and then falls, so
-once `mean + κ·σ` passes that point a larger bonus *lowers* the score. No screen molecule passes it
-at κ ≤ 2; 147 do at κ = 3 and 18,282 at κ = 10, where the top picks are largely replaced and by
-κ = 20 the picks have *lower* σ than at κ = 0. This bounds the usable κ from above.
-
-*Takeaway:* Small κ shifts the ranking slightly towards higher σ; large κ pushes molecules past the
-peak of `g` and defeats the purpose of the bonus.
+*Takeaway:* Small κ shifts the ranking slightly towards higher σ. At very large κ more molecules tie
+at the cap than there are places, so the picks among them are effectively random.
 
 *Source:* `4-2-mcdropout-minimol-ucb/7_1_does_kappa_change_ranking/kappa_ranking_pprop.py` and the
 CSV beside it.
@@ -320,205 +322,95 @@ CSV beside it.
 ### 4.2 Does that find more hits?
 
 **Table 4.2 — hits in the top 25k by κ, both thresholds, mean of two seeds.** The 230,887-molecule
-screen ranked by the reward score `g(mean + κ·SD_pProp)`, the top 25,000 taken and true hits counted.
+screen ranked by the capped score of section 4.1, the top 25,000 taken and true hits counted.
 Counts are averaged over two surrogate seeds and rounded to whole molecules. Among molecules at
 pProp ≥ 3.5 the mean's own Spearman against truth is only 0.645, so there is little headroom for a
 correction term of any kind.
 
 | true hits in top 25k | κ 0 | κ 1 | κ 2 | κ 3 | κ 5 | κ 10 |
 |---|---|---|---|---|---|---|
-| pProp ≥ 5 | 14,006 | 14,072 | 14,117 | **14,125** | 14,054 | 4,838 |
-| pProp ≥ 3.5 | 20,864 | 20,945 | **20,972** | 20,918 | 20,610 | 11,819 |
+| pProp ≥ 5 | 14,006 | 14,072 | 14,117 | **14,125** | 14,054 | 13,655 |
+| pProp ≥ 3.5 | 20,864 | 20,945 | **20,972** | 20,918 | 20,610 | 19,609 |
 
 *Takeaway:* The pProp scale does not rescue κ: the best gain over κ = 0 is about 110 molecules at
-either threshold (under 1%), and by κ = 10 hits collapse as molecules are pushed past the peak of
-`g` (section 4.1).
+either threshold (under 1%), and by κ = 10 both counts are below κ = 0, by 2.5% and 6%.
 
-*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.3, from
-`data/surrogate_v1/pprop/ampc_val_screen_232k_labelled.csv` merged with
-`stage2_v1/e7b59f31/seed{0,1}/predictions_screen.csv`.
+*Source:* `4-2-mcdropout-minimol-ucb/7_1_does_kappa_change_ranking/kappa_ranking_pprop.csv`
+(`hits5`, `hits35` at n = 25,000).
 
 **Figure 4.1 — hits at 25k against κ, both thresholds, both seeds.** Percentage change in hits at
-25k against κ = 0, one panel per hit definition and one line per seed, on a finer κ grid than table
-6.1: 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10. The two panels peaking in different places is the
+25k against κ = 0, one panel per hit definition and one line per seed, on a finer κ grid than Table
+4.2: 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10. The two panels peaking in different places is the
 threshold dependence of section 4.4.
 
 *Takeaway:* The optimum is real, reproducible across seeds and worth under 1%, flat between κ 1.5
-and 3 and across zero by κ 4–5.
+and 3 and below κ = 0 by κ 4 at pProp ≥ 3.5 and by κ 7.5 at pProp ≥ 5.
 
 *Source:* `4-2-mcdropout-minimol-ucb/8_2_kappa_on_the_screen/hits_vs_kappa.png`, drawn by
 `plot_hits_vs_kappa.py` over the screen CSV and both seeds' `predictions_screen.csv`.
 
 ### 4.3 Does it hold under retraining?
 
-Prose and one figure. κ ∈ {0, 5, 10, 20, 50}, two seeds, three rounds of 10,000 picks from the
-230,887-molecule screen with true labels standing in for docking, the surrogate refit from scratch each
-round. **This replay used `y`-scale UCB and its grid has no value between 0 and 5**, so it does not test
-the κ chosen here. Cumulative hits after round 3, mean of two seeds: 14,529 (κ = 0), 14,488 (5), 14,332
-(10), 13,424 (20), 7,758 (50). No κ above 0 caught up.
+Both replays run three rounds of 10,000 picks from the 230,887-molecule screen, with true labels
+standing in for docking and the surrogate refit from scratch on the 300k set plus all picks so far,
+two seeds per κ.
 
-**Figure 4.2 — cumulative hits against round, one line per κ.** Both seeds drawn faintly behind each
-mean, with the random-picking line and the pool's total for reference.
+**Table 4.3 — cumulative hits (pProp ≥ 5) on the pProp-scale score `g(mean + κ·σ)`, κ = 0 against
+κ = 2.** The pool holds 15,767 hits; picking at random would give about 2,049 after three rounds.
 
-*Takeaway:* The curves run parallel from round 1 rather than converging, so the cost of exploring
-was never repaid.
+| κ | seed | after round 1 | after round 2 | after round 3 |
+|---|---|---|---|---|
+| 0 | 0 | 8,782 | 13,265 | 14,525 |
+| 0 | 1 | 8,752 | 13,283 | 14,520 |
+| 2 | 0 | 8,778 | 13,326 | 14,588 |
+| 2 | 1 | 8,756 | 13,258 | 14,553 |
 
-*Source:*
-`4-2-mcdropout-minimol-ucb/5_2_three_round_replay/replay_cumulative_hits.png`, drawn by
-`plot_replay_hits.py` over `finetune_minimol/outputs/kappa_replay/*/seed*/round*/metrics.json`.
+*Takeaway:* κ = 2 ends ahead in both seeds, by 63 and 33 hits (about 0.3%), but the two are level
+after round 1 and mixed after round 2, so retraining neither overturns the choice nor shows a
+meaningful gain.
 
-*Source:* `finetune_minimol/outputs/kappa_replay/kappa*/seed*/round*/metrics.json`;
-`src/kappa_replay.py`, jobs 12009144 and 12009145.
+*Source:* `finetune_minimol/outputs/kappa_replay_pprop/kappa{0,2}/seed{0,1}/round*/metrics.json`;
+`src/kappa_replay.py --score-scale pprop`, jobs 12119639 and 12119971 (the second resumed the first).
 
 ### 4.4 The decision and its limits
 
-Prose only. **κ = 2.** At pProp ≥ 5, κ = 3 wins by a handful of molecules out of about 14,100; at
-pProp ≥ 3.5, κ = 2 wins by a clearer margin; both orderings reproduce across the two seeds. The gain
-over κ = 0 is under 1% of hits at 25k.
+Prose only. **κ = 2.** On the screen, κ = 3 wins at pProp ≥ 5 by a handful of molecules out of about
+14,100 and κ = 2 wins at pProp ≥ 3.5 by a clearer margin; both orderings reproduce across the two
+seeds. Under retraining, κ = 2 does no worse than κ = 0. In both tests the gain is under 1%.
 
 Limits:
-- κ = 2 has not been tested under retraining on the pProp scale.
+- The retraining test compares only κ = 0 and κ = 2 on the pProp scale, with two seeds.
+- By round 3 both arms hold about 92% of the pool's hits, leaving little room to separate them.
+- Its κ = 0 is the T = 100 dropout mean, not the single deterministic pass of section 6.
 - The screen is a fixed labelled pool far richer in hits than the library.
 - κ is tested here as a selection rule, not as the reward the policy trains on.
 
-*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.3.
+*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.3; Table 4.3.
 
-**Conclusion.** κ = 2 is the measured optimum on the labelled screen, and its gain is very small. The
-only retraining experiment, on another scale and with larger κ, found that κ = 0 collected the most
-hits.
+**Conclusion.** κ = 2 is carried forward: it is at or near the best κ on the labelled screen and ends
+slightly ahead of κ = 0 under retraining, with a gain too small to claim that exploration helps.
 
 ---
 
-## 5. The y-scale K ladder, and the defect it exposed
+## 5. The K ladder, and where the frontier ends
 
-**Purpose.** Report the first full GFlowNet ladder, show that κ did nothing in it, and establish
-that the cause was the scale on which the UCB was formed rather than κ itself.
+**Purpose.** Report the eight GFlowNet arms on the pProp-scale score, locate the end of the useful K range, and show
+κ is inert at every K in the generative setting as well as the selective one.
 
 **Table 5.0 — the two quantities both called β.** Two rows: κ, the UCB weight, which changes
 *which* molecules score high, and β, the GFlowNet temperature, which changes *how strongly* the
 policy prefers high scores, with what sets each and where each is used. `log R = β · max(log a(x),
 floor)` makes the policy sample from `p(x) ∝ exp(β log a(x))`, so the acquisition defines a density
-and the policy never argmaxes. Sections 4–6 depend on keeping the two apart.
+and the policy never argmaxes. Sections 4 and 5 depend on keeping the two apart.
 
 *Takeaway:* κ reorders candidates and β only sharpens that order, and since κ changes the score
 spread, β is re-derived for every κ.
 
 *Source:* `MC_DROPOUT_MINIMOL.md` L198–230, L489.
 
-### 5.1 Sixteen arms, and only one axis moved
+### 5.1 Eight arms, by predicted pProp
 
-**Table 5.1 — validity at the end of training, κ × K.** κ {0, 5, 10, 50} × K {30, 100, 300, 1000},
-seed 42, desalted, 5,000 steps, 100,000-molecule pool, stub oracle. Validity = valid/generated
-pooled over training steps 4,901–5,000.
-
-| κ | K = 30 | K = 100 | K = 300 | K = 1000 |
-|---|---|---|---|---|
-| 0 | 0.961 | 0.918 | 0.797 | 0.461 |
-| 5 | 0.958 | 0.891 | 0.835 | 0.711 |
-| 10 | 0.958 | 0.902 | 0.805 | 0.676 |
-| 50 | 0.961 | 0.909 | 0.835 | 0.706 |
-
-*Takeaway:* Validity falls with K at every κ and is flat across κ, bar one non-monotone κ = 0 arm at
-K = 1000 that reads as a single-seed outlier.
-
-**Note the definition:** section 7 of `MINIMOL_UCB_KLADDER_PLAN.md` quotes whole-run averages
-instead; the end-of-training value is the one that describes generation.
-
-*Source:* `outputs/ampc/k_ladder_minimol/kladder_minimol-ucb*-desalt_K*_s42_steps5000/
-training_steps_round_0001.csv`; job 12034832 ran the K = 1000 rung.
-
-**Figures 5.1–5.8 — the eight ladder panels.** Validity and synthesizability at the end of training
-against K; the duplicate rate of the final generation; the log-score distribution during training;
-pool mean and SD against the scored prior sample; marginal acceptance as the pool fills; and
-within-pool Tanimoto violins. Synthesizability moves the *opposite* way to validity because it is
-measured among *valid* molecules: K makes the policy fail the filter more often while the survivors
-are no harder to make.
-
-*Takeaway:* The four κ curves lie on top of each other at every K on every panel, and flat duplicate
-rates and acceptance rule out mode collapse.
-
-*Source:* `thesis/ch4-surrogate-model/4-2-mcdropout-minimol-ucb/6_1_y_scale_sixteen_arms/` —
-`validity_at_5k_vs_K.png`, `synthesizability_at_5k_vs_K.png`, `duplicate_rate_vs_K.png`,
-`reward_vs_K.png`, `pool_posterior_vs_K.png`, `marginal_accept_vs_pool_fill.png`,
-`pool_max_sim_violin.png`, `pool_median_sim_violin.png`. Drawn by the eight scripts in
-`thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-y/` with
-`MINIMOL_FIG_OUT` set; see that folder's `README.md`.
-
-**Table 5.1b — a note the figures make visible: κ = 0 at K = 1000.** Validity and attempts to fill
-the pool for that arm against κ 5/10/50 at the same K, flagged before it is read as a κ effect. A
-y-scale seed-43 replicate would settle it directly.
-
-*Takeaway:* A healthy arm with a poor validity rate; on the pProp scale the same gap is far smaller
-and its sign is not even stable across seeds (7.2).
-
-### 5.2 Why κ could not matter on the `y` scale
-
-**Table 5.2 — the mean–SD relationship on both scales, same passes.** On the 83,811-molecule prior
-set, from `prior/prior_samples_T100.npy` and the same passes inverted through `g`; the last two rows
-repeat the analysis on the labelled screen, as a mean of two seeds. R² here is the share of the
-between-molecule differences in log σ that the mean predicts, so what it leaves is what κ has to
-work with — and that share rises substantially on pProp.
-
-| | y scale | pProp scale |
-|---|---|---|
-| corr(mean, SD) | 0.942 | 0.814 |
-| R² of log SD on log mean | **0.977** | 0.524 |
-| SD/mean, median | 0.402 | 0.136 |
-| screen, all: R² of log SD on log mean | 0.969 | 0.743 |
-| screen, true pProp ≥ 3.5: R² of log SD on log mean | 0.542 | 0.071 |
-
-*Takeaway:* `g` is steeply convex where the data sits, so `mean + κ·SD` becomes a monotone rescaling
-that the per-κ β recalibration absorbs exactly.
-
-*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.1; screen rows from
-`4-2-mcdropout-minimol-ucb/6_2_why_kappa_could_not_matter/sd_vs_mean_screen.py` and the CSV beside
-it.
-
-**Figure 5.3 — SD against mean, on `y` and on pProp.** Log–log hexbin of SD against mean, with the
-fitted line of log SD on log mean and its R², plus corr(mean, SD) and the median SD/mean — the
-*same* 100 passes over the same 83,811 molecules on each panel. Median SD/mean falls sharply between
-them, so the uncertainty term stops being a near-fixed surcharge on the prediction.
-
-*Takeaway:* The `y` panel is a line and the pProp panel is a cloud, so the figure *is* the argument
-of table 5.2.
-
-*Source:*
-`4-2-mcdropout-minimol-ucb/6_2_why_kappa_could_not_matter/sd_vs_mean_both_scales.png`, drawn by
-`plot_sd_vs_mean.py` over both prior pass files.
-
-### 5.3 Two claims retracted in the course of this analysis
-
-**Table 5.3 — claim / what was measured / verdict.** Two wrong explanations, both plausible and both
-killed by measurement: that the y-scale mean already carries a hidden uncertainty bonus by Jensen
-(measured, it leaves the ranking untouched and is *negatively* correlated with `SD_pProp`), and that
-κ is inert (too strong — y-scale κ = 50 moved the top 1% by a quarter).
-
-*Takeaway:* The κ = 0 arms were genuinely greedy, so the y-scale κ axis was *confounded* rather than
-uncertainty being useless.
-
-*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.1.
-
-**Conclusion.** Sixteen arms showed a strong K effect and no κ effect, and the cause was
-diagnosable: forming the UCB after mapping each pass through a steeply convex `g` makes the SD
-proportional to the mean, so κ became a rescaling β undoes. This invalidates the ladder as evidence
-about κ while leaving it valid as evidence about K.
-
-The rebuilt score takes both moments on pProp and maps through `g` once,
-`a = g(mean_t[pProp_t] + κ·SD_t[pProp_t])`, in place of
-`a = mean_t[g(pProp_t)] + κ·SD_t[g(pProp_t)]`. The reward stays in hit-rate units, so K keeps its
-meaning. β and the floor are re-derived from the new score for every arm, and the scores were
-verified against the saved passes.
-
----
-
-## 6. The pProp ladder, and where the frontier ends
-
-**Purpose.** Report the eight corrected-scale arms, locate the end of the useful K range, and show
-κ is inert at every K in the generative setting as well as the selective one.
-
-### 6.1 Eight arms, by predicted pProp
-
-**Table 6.1 — counts out of each 100,000-molecule pool, T = 100 mean predicted pProp.** Desalted,
+**Table 5.1 — counts out of each 100,000-molecule pool, T = 100 mean predicted pProp.** Desalted,
 5,000 steps; seed 42 at all four rungs, with a seed-43 replicate at K = 300 and K = 1000, the two
 rungs the chapter's conclusions rest on. The chapter's central result table.
 
@@ -550,10 +442,10 @@ K = 1000. Lean on the ≥ 4 column; the ≥ 5 counts are too small to resolve.
 pool_pprop_samples_round_0001.npy`; jobs 12037795, 12037796, 12042085 (seed 42) and 12059164
 (seed 43).
 
-### 6.2 What K costs
+### 5.2 What K costs
 
-**Table 6.2 — generation health by arm.** Validity over training steps 4,901–5,000, generation
-yield, duplicate rate and attempts to fill 100,000, pricing the counts of section 6.1. Seed 43 is
+**Table 5.2 — generation health by arm.** Validity over training steps 4,901–5,000, generation
+yield, duplicate rate and attempts to fill 100,000, pricing the counts of section 5.1. Seed 43 is
 reported at the two rungs where it was run. κ = 2 holds more validity than κ = 0 at every K above
 30, so the uncertainty term is mildly *beneficial* generatively even though it moves no count —
 but the seed-43 replicate weakens this at K = 1000, where κ = 0's own validity moved more between
@@ -579,8 +471,8 @@ chemistry that fails the filters rather than collapsing onto a few molecules.
 
 *Source:* the arms' `training_steps_round_0001.csv` and `generation_summary_round_0001.json`.
 
-**Figures 6.1–6.8 — the eight ladder panels, pProp scale.** As in section 5.1, with two κ instead of
-four; the marginal-acceptance panel parses the Slurm log copied into each arm folder. Within-pool
+**Figures 5.1–5.8 — the eight ladder panels, pProp scale.** Validity and synthesizability against K, duplicate rate,
+log score during training, pool predictions, marginal acceptance and within-pool similarity; the marginal-acceptance panel parses the Slurm log copied into each arm folder. Within-pool
 similarity rises only slightly with K, and κ = 2 sits above κ = 0 on validity and acceptance at
 every K above 30.
 
@@ -588,11 +480,11 @@ every K above 30.
 depleting a finite set of acceptable molecules.
 
 *Source:* `thesis/ch4-surrogate-model/4-2-mcdropout-minimol-ucb/9_2_pprop_what_K_costs/` — the same
-eight filenames as section 5.1, drawn by
+eight filenames as Figures A.5–A.12, drawn by
 `thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-pprop/` with
 `MINIMOL_FIG_OUT` set.
 
-**Table 6.2b — diversity of the molecules that matter.** The predicted-≥ 4 subset only, Morgan
+**Table 5.2b — diversity of the molecules that matter.** The predicted-≥ 4 subset only, Morgan
 r = 2 / 2048 bits: median pairwise Tanimoto, median nearest-neighbour and the fraction above 0.7,
 from K = 30 to K = 1000. Checks concentration among the high-prediction molecules a dock set would
 be drawn from, and is the table to cite when claiming the K = 1000 pool is usable as one.
@@ -602,9 +494,9 @@ K is new chemistry rather than near-duplicates.
 
 *Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §8.
 
-### 6.3 The ceiling belongs to the surrogate, not to K
+### 5.3 The ceiling belongs to the surrogate, not to K
 
-**Table 6.3 — maximum prediction per arm against the surrogate's own ceiling.** The maximum T = 100
+**Table 5.3 — maximum prediction per arm against the surrogate's own ceiling.** The maximum T = 100
 mean predicted pProp per arm against the model's maximum prediction over the whole 230,887-molecule
 screen and the screen's true maximum, plus the stage-1 finding that every sweep run underpredicts
 hits. The single most important limitation on the programme, connecting back to section 2.4; active
@@ -615,9 +507,9 @@ K cannot break it — only a better surrogate can.
 
 *Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §8; `reports/surrogate_stage1_sweep_6b17tucr.md`.
 
-### 6.4 Scale the pool, not K
+### 5.4 Scale the pool, not K
 
-**Table 6.4 — 300,000-molecule pool against K = 3000.** The ≥ 4 rate is a property of the trained
+**Table 5.4 — 300,000-molecule pool against K = 3000.** The ≥ 4 rate is a property of the trained
 policy, so a 300k pool at K = 1000 yields roughly twice what K = 3000 would at 100k, and at better
 validity; against which generation and T = 100 scoring scale linearly and the attempt budget must
 rise above its current 500,000. Validity was *not* the reason to stop the ladder — extrapolated, it
@@ -628,9 +520,9 @@ more cheaply.
 
 *Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §8.
 
-### 6.5 κ is inert generatively, not only selectively
+### 5.5 κ is inert generatively, not only selectively
 
-**Figures 6.5–6.6 — survival curves of predicted pProp.** Molecules above a predicted-pProp cut
+**Figures 5.9–5.10 — survival curves of predicted pProp.** Molecules above a predicted-pProp cut
 against the cut, log count axis, cut from 3.0 to 5.6: four panels, one per K, and all eight arms on
 one axis with line weight for K and colour for κ. Their purpose (plan md §7.4) was to detect an
 interaction a static selection experiment cannot see — β amplifies log-score differences, so a
@@ -643,6 +535,53 @@ distribution and not where the threshold was put.
 *Source:* `4-2-mcdropout-minimol-ucb/9_5_kappa_inert_generatively/survival_curves_by_K.png` and
 `survival_curves_all_arms.png`, drawn by `plot_survival_curves.py` over the arms' pool passes.
 
+### 5.6 An earlier ladder on the `y` scale, and why it was discarded
+
+The ladder was first run with the UCB formed on `y`, each pass mapped through `g` before taking the
+mean and σ: sixteen arms, κ {0, 5, 10, 50} × K {30, 100, 300, 1000}. This was a mistake. K had a
+strong effect and κ almost none, because on `y` σ is nearly proportional to the mean, so κ rescaled
+the score and the per-κ β recalibration undid it. The arms say nothing about κ and are in the
+appendix (Tables A.9–A.11, Figures A.5–A.12).
+
+**Table 5.5 — the mean–SD relationship on both scales, same passes.** On the 83,811-molecule prior
+set, from `prior/prior_samples_T100.npy` and the same passes inverted through `g`; the last two rows
+repeat the analysis on the labelled screen, as a mean of two seeds. R² here is the share of the
+between-molecule differences in log σ that the mean predicts, so what it leaves is what κ has to
+work with — and that share rises substantially on pProp.
+
+| | y scale | pProp scale |
+|---|---|---|
+| corr(mean, SD) | 0.942 | 0.814 |
+| R² of log SD on log mean | **0.977** | 0.524 |
+| SD/mean, median | 0.402 | 0.136 |
+| screen, all: R² of log SD on log mean | 0.969 | 0.743 |
+| screen, true pProp ≥ 3.5: R² of log SD on log mean | 0.542 | 0.071 |
+
+*Takeaway:* `g` is steeply convex where the data sits, so `mean + κ·SD` becomes a monotone rescaling
+that the per-κ β recalibration absorbs exactly.
+
+*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.1; screen rows from
+`4-2-mcdropout-minimol-ucb/6_2_why_kappa_could_not_matter/sd_vs_mean_screen.py` and the CSV beside
+it.
+
+**Figure 5.11 — SD against mean, on `y` and on pProp.** Log–log hexbin of SD against mean, with the
+fitted line of log SD on log mean and its R², plus corr(mean, SD) and the median SD/mean — the
+*same* 100 passes over the same 83,811 molecules on each panel. Median SD/mean falls sharply between
+them, so the uncertainty term stops being a near-fixed surcharge on the prediction.
+
+*Takeaway:* The `y` panel is a line and the pProp panel is a cloud, so the figure *is* the argument
+of Table 5.5.
+
+*Source:*
+`4-2-mcdropout-minimol-ucb/6_2_why_kappa_could_not_matter/sd_vs_mean_both_scales.png`, drawn by
+`plot_sd_vs_mean.py` over both prior pass files.
+
+The rebuilt score takes both moments on pProp and maps through `g` once,
+`a = g(mean_t[pProp_t] + κ·SD_t[pProp_t])`, in place of
+`a = mean_t[g(pProp_t)] + κ·SD_t[g(pProp_t)]`. The reward stays in hit-rate units, so K keeps its
+meaning. β and the floor are re-derived from the new score for every arm, and the scores were
+verified against the saved passes.
+
 **Conclusion.** K = 1000 is the best of the four rungs tested and is good enough rather than
 optimal: it fills a 100k pool inside the attempt cap, enriches ≥ 3.5 about tenfold over the prior,
 and yields a set at predicted ≥ 4 whose diversity is healthy. κ = 2 changes nothing at any K, so the
@@ -651,15 +590,15 @@ ceiling is the surrogate's, and the count K buys is cheaper from a larger pool.
 
 ---
 
-## 7. A cheap greedy baseline: one deterministic pass
+## 6. A cheap greedy baseline: one deterministic pass
 
-**Purpose.** The active-learning experiments compare UCB against a κ = 0 negative control. At κ = 0
+**Purpose.** The active-learning experiments compare UCB against a κ = 0 greedy baseline. At κ = 0
 only the mean reaches the reward, so justify computing it with one dropout-off forward pass for
 speed.
 
-### 7.1 One deterministic pass against the T = 100 mean
+### 6.1 One deterministic pass against the T = 100 mean
 
-**Table 7.1 — three scorers on the labelled screen, mean of both surrogate seeds.** `mc100` = mean
+**Table 6.1 — three scorers on the labelled screen, mean of both surrogate seeds.** `mc100` = mean
 of the stored 100 passes, `mc1` = one stored pass, `det` = one forward with the model in `eval()`.
 Screen n = 230,887, of which 30,887 at pProp ≥ 3.5. The negative R² in the tail is both scorers
 underpredicting the top against a small within-subset variance, which `det`'s upward warp reduces.
@@ -673,15 +612,21 @@ underpredicting the top against a small within-subset variance, which `det`'s up
 Agreement with `mc100`: `det` ρ = 0.998 and top-1k overlap 0.87; `mc1` ρ = 0.985 and overlap 0.59.
 Throughput: 12,600 molecules/s for `det` against about 126 effective for T = 100.
 
-*Takeaway:* The deterministic pass matches the T = 100 mean where it matters and marginally beats it
-against ground truth, at a hundredth of the cost; a single *stochastic* pass does not.
+*Takeaway:* The deterministic pass matches the T = 100 mean's ordering and is comparable to it against
+ground truth, slightly worse overall and slightly better in the tail, at a hundredth of the cost; a
+single *stochastic* pass does not match it. The comparison is with T = 100, whereas arm A trains on
+T = 50 (section 7.1).
+
+**The cap.** No screen molecule exceeds 6.32 under the deterministic pass in either seed (maximum
+6.27), so the cap of section 4.1 does not bind under the initial surrogate. This is to be rechecked
+after retraining.
 
 *Source:* `finetune_minimol/reports/deterministic_vs_mc/summary.csv`;
 `src/deterministic_vs_mc.py`, `scripts/deterministic_vs_mc.sbatch`, job 12042383.
 
-### 7.2 What does not transfer between the two scorers
+### 6.2 What does not transfer between the two scorers
 
-**Table 7.2 — mean (`det` − `mc100`) by prediction band, with the MC SD.** Seed 0, screen. `det`
+**Table 6.2 — mean (`det` − `mc100`) by prediction band, with the MC SD.** Seed 0, screen. `det`
 reads higher at the top and slightly lower at the bottom by an amount that tracks the MC SD,
 consistent with each thinned sub-network being a weaker model that shrinks extreme predictions — a
 shrinkage averaging does not undo while the full network reaches the top freely.
@@ -706,8 +651,8 @@ only-`mc100`.
 *Source:* computed from `stage2_v1/e7b59f31/seed0/samples_screen.npy` and
 `reports/deterministic_vs_mc/det_e7b59f31_seed0.npy`.
 
-**Table 7.3 — quantity / why it does not transfer.** Threshold counts (every "predicted ≥ 4 / ≥ 5"
-number in sections 4 and 6 is an `mc100` number); β and the floor, since the warp changes the
+**Table 6.3 — quantity / why it does not transfer.** Threshold counts (every "predicted ≥ 4 / ≥ 5"
+number in sections 4 and 5 is an `mc100` number); β and the floor, since the warp changes the
 *shape* of the log-score distribution and not only its location; and therefore the meaning of a
 given K.
 
@@ -715,37 +660,40 @@ given K.
 scorer.
 
 **Conclusion.** One deterministic forward pass reproduces the T = 100 mean's ordering at ρ = 0.998
-and is marginally better against ground truth at a hundredth of the inference cost, so it is used as
-the κ = 0 negative control. It is a monotone warp rather than a constant offset, so threshold counts
+and is comparable to it against ground truth (slightly worse overall, slightly better in the tail) at
+a hundredth of the inference cost, so it is used as the κ = 0 greedy baseline. It is a monotone warp rather than a constant offset, so threshold counts
 do not transfer and β is re-derived for it. Dropout remains a training-time regulariser.
 
 ---
 
-## 8. What is carried forward to active learning
+## 7. What is carried forward to active learning
 
 **Purpose.** State the two arms taken into the multi-round experiments and what their comparison can
 and cannot show.
 
-### 8.1 Two arms: UCB against a cheap greedy baseline
+### 7.1 Two arms: UCB against a cheap greedy baseline
 
-**Table 8.1 — the arms.**
+**Table 7.1 — the arms.**
 
 | arm | inference | κ | role |
 |---|---|---|---|
 | A | MC, T = 50 | 2 | UCB |
-| B | deterministic, one pass, dropout off | 0 | cheap greedy baseline (negative control) |
+| B | deterministic, one pass, dropout off | 0 | cheap greedy baseline |
+
+Both arms score with the capped form `a = g(min(mean + κ·σ, 6.32))` of section 4.1; for arm B this is
+`g(min(prediction, 6.32))`.
 
 Same K = 1000, same seeds, everything else fixed; **β re-derived per arm**, since both κ and the
-estimator differ (section 7.2). Report hits per round.
+estimator differ (section 6.2). Report hits per round.
 
 *Takeaway:* The arms differ in both the uncertainty bonus and the mean estimator, so a difference
 between them cannot be attributed to κ alone.
 
 *Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §9.3.
 
-### 8.2 The case for arm A, and the counterweight
+### 7.2 The case for arm A, and the counterweight
 
-**Table 8.2 — evidence / direction / strength.** Five rows: κ ≈ 2–3 is the measured optimum on the
+**Table 7.2 — evidence / direction / strength.** Five rows: κ ≈ 2–3 is the measured optimum on the
 labelled screen with the direction reproduced on both seeds; σ ranks error at matched μ for the
 chosen dropout config; σ separates higher from lower error at matched μ, including on the in-vitro set;
 and κ = 2 costs nothing generatively, in fact adding validity — against which the σ signal is weak, and
@@ -754,11 +702,11 @@ the three-round replay showed no κ > 0 catching up.
 *Takeaway:* The positive evidence is consistent and small and the negative more relevant, but arm A
 fixes all four of the replay's limits and risks compute and nothing else.
 
-*Source:* as cited in sections 3, 4 and 6.
+*Source:* as cited in sections 3, 4 and 5.
 
-### 8.3 Sanity check: model uncertainty falls when labels arrive
+### 7.3 Sanity check: model uncertainty falls when labels arrive
 
-**Table 8.3 — MC spread after retraining, with and without new labels.** 5,000 molecules, drawn at
+**Table 7.3 — MC spread after retraining, with and without new labels.** 5,000 molecules, drawn at
 random from the 10,000 picks with the highest predicted mean (κ = 0, round 1 of the replay), were
 added with their labels to the 300k training set and the surrogate refit from scratch; for
 comparison, σ on the same molecules was taken from a second model trained on the 300k alone with the
@@ -788,14 +736,14 @@ pipelines, not κ in isolation; the per-round diagnostic stays in the arms.
 
 ---
 
-## 9. Limitations
+## 8. Limitations
 
 **Purpose.** Collect every limitation that qualifies a number in this chapter, so none has to be
 discovered by a reader.
 
-### 9.1 One set does five jobs
+### 8.1 One set does five jobs
 
-**Table 9.1 — use / consequence.** The 230,887-molecule screen is used for the stage-1 objective,
+**Table 8.1 — use / consequence.** The 230,887-molecule screen is used for the stage-1 objective,
 for fitting τ, for choosing the dropout rates, for choosing κ, and for reporting.
 
 *Takeaway:* Reported performance is optimistic and the sub-1% κ gain is most exposed to it; the
@@ -803,9 +751,9 @@ in-vitro set is the only untouched evaluation.
 
 *Source:* design doc "Limitations to state in the thesis" (L349).
 
-### 9.2 Seeds
+### 8.2 Seeds
 
-**Table 9.2 — what has replicates and what does not.** Two surrogate seeds everywhere on the
+**Table 8.2 — what has replicates and what does not.** Two surrogate seeds everywhere on the
 training side (stage-2 grid, κ replay, the screen κ table and the deterministic comparison);
 GFlowNet seed 42 for all 24 ladder arms, plus a seed-43 replicate of the four pProp arms at K = 300
 and K = 1000 (job 12059164). The ExactGP ladder's precedent — one of four seeds failing to fill its
@@ -814,9 +762,9 @@ pool at K = 300 — is the reason this matters.
 *Takeaway:* Every κ conclusion is two-seed, but the y-scale ladder and the K = 30 and K = 100 rungs
 remain single-seed.
 
-### 9.3 What one round against a stub oracle cannot show
+### 8.3 What one round against a stub oracle cannot show
 
-**Table 9.3 — question / why the ladder cannot answer it.** Rows for whether the policy collapses
+**Table 8.3 — question / why the ladder cannot answer it.** Rows for whether the policy collapses
 over rounds; whether uncertainty shrinks where labels arrive; whether a κ rejected at one
 temperature would pay at another after retraining; and whether predicted counts survive real
 docking.
@@ -824,21 +772,21 @@ docking.
 *Takeaway:* A ladder arm is a health check on one round, not a measure of hit discovery, so its κ
 null is a floor rather than a verdict.
 
-### 9.4 Counting noise
+### 8.4 Counting noise
 
-**Table 9.4 — column / Poisson σ.** Poisson σ for the ≥ 3.5, ≥ 4 and ≥ 5 columns at their typical
+**Table 8.4 — column / Poisson σ.** Poisson σ for the ≥ 3.5, ≥ 4 and ≥ 5 columns at their typical
 counts.
 
-*Takeaway:* The ≥ 5 column resolves nothing in table 6.1 and the ≥ 4 column resolves K but not κ,
+*Takeaway:* The ≥ 5 column resolves nothing in table 5.1 and the ≥ 4 column resolves K but not κ,
 which is why conclusions sit at the ≥ 4 level.
 
-### 9.5 Predicted-to-true precision is an upper bound
+### 8.5 Predicted-to-true precision is an upper bound
 
-**Table 9.5 — precision of a predicted threshold on the screen.** On the labelled screen, the share
+**Table 8.5 — precision of a predicted threshold on the screen.** On the labelled screen, the share
 of predicted-≥ 4 and predicted-≥ 5 molecules that are truly ≥ 5.
 
 *Takeaway:* Measured on screen molecules the training distribution resembles, these are an upper
-bound that the section 6.4 projection inherits.
+bound that the section 5.4 projection inherits.
 
 *Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §8.
 
@@ -847,6 +795,20 @@ generative conclusions rest on one or two GFlowNet seeds, and that the quality c
 surrogate's rather than the policy's. None undermines the two main results — K moves the pool and κ
 does not, and one deterministic pass replaces a hundred stochastic ones — but each bounds how far
 they can be carried.
+
+---
+
+## Still to run or build
+
+| item | needed for | status |
+|---|---|---|
+| cap in `MCDropoutPPropUCB` | section 7 arms | not implemented |
+| acquisition for the deterministic κ = 0 scorer, with the cap | arm B | not found in `acquisition/` |
+| β and floor re-derived for each arm's scorer at K = 1000 | section 7 arms | to run after the two above |
+| multi-round active learning, arms A and B | section 7 | not run |
+
+Optional: a capped rerun of the κ = 2 replay (Table 4.3), and seed-43 replicates at K = 30 and 100.
+The section 5 pools need no rerun for the cap: no κ = 2 pool molecule has mean + 2σ above 6.32.
 
 ---
 
@@ -986,3 +948,72 @@ set and its enriched subset.
 the enriched subsets, exactly where the hits are.
 
 *Source:* design doc L306–320.
+
+**Larger κ, on the `y` scale.** An earlier replay took κ ∈ {0, 5, 10, 20, 50}. Cumulative hits after
+round 3, mean of two seeds: 14,529 (κ = 0), 14,488 (5), 14,332 (10), 13,424 (20), 7,758 (50). No κ
+above 0 caught up. Its scores are on another scale, so its κ values do not compare with Table 4.3's. It was run without the cap of section 4.1.
+
+**Figure A.4 — cumulative hits against round, one line per κ (`y` scale).** Both seeds drawn faintly
+behind each mean, with the random-picking line and the pool's total for reference.
+
+*Takeaway:* A large exploration bonus cost hits early and did not earn them back within three rounds.
+
+*Source:* `4-2-mcdropout-minimol-ucb/5_2_three_round_replay/replay_cumulative_hits.png`, drawn by
+`plot_replay_hits.py` over `finetune_minimol/outputs/kappa_replay/kappa*/seed*/round*/metrics.json`;
+`src/kappa_replay.py`, jobs 12009144 and 12009145.
+
+### The discarded `y`-scale K ladder (section 5.6)
+
+**Table A.9 — validity at the end of training, κ × K.** κ {0, 5, 10, 50} × K {30, 100, 300, 1000},
+seed 42, desalted, 5,000 steps, 100,000-molecule pool, stub oracle. Validity = valid/generated
+pooled over training steps 4,901–5,000.
+
+| κ | K = 30 | K = 100 | K = 300 | K = 1000 |
+|---|---|---|---|---|
+| 0 | 0.961 | 0.918 | 0.797 | 0.461 |
+| 5 | 0.958 | 0.891 | 0.835 | 0.711 |
+| 10 | 0.958 | 0.902 | 0.805 | 0.676 |
+| 50 | 0.961 | 0.909 | 0.835 | 0.706 |
+
+*Takeaway:* Validity falls with K at every κ and is flat across κ, bar one non-monotone κ = 0 arm at
+K = 1000 that reads as a single-seed outlier.
+
+**Note the definition:** section 7 of `MINIMOL_UCB_KLADDER_PLAN.md` quotes whole-run averages
+instead; the end-of-training value is the one that describes generation.
+
+*Source:* `outputs/ampc/k_ladder_minimol/kladder_minimol-ucb*-desalt_K*_s42_steps5000/
+training_steps_round_0001.csv`; job 12034832 ran the K = 1000 rung.
+
+**Figures A.5–A.12 — the eight ladder panels.** Validity and synthesizability at the end of training
+against K; the duplicate rate of the final generation; the log-score distribution during training;
+pool mean and SD against the scored prior sample; marginal acceptance as the pool fills; and
+within-pool Tanimoto violins. Synthesizability moves the *opposite* way to validity because it is
+measured among *valid* molecules: K makes the policy fail the filter more often while the survivors
+are no harder to make.
+
+*Takeaway:* The four κ curves lie on top of each other at every K on every panel, and flat duplicate
+rates and acceptance rule out mode collapse.
+
+*Source:* `thesis/ch4-surrogate-model/4-2-mcdropout-minimol-ucb/6_1_y_scale_sixteen_arms/` —
+`validity_at_5k_vs_K.png`, `synthesizability_at_5k_vs_K.png`, `duplicate_rate_vs_K.png`,
+`reward_vs_K.png`, `pool_posterior_vs_K.png`, `marginal_accept_vs_pool_fill.png`,
+`pool_max_sim_violin.png`, `pool_median_sim_violin.png`. Drawn by the eight scripts in
+`thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-y/` with
+`MINIMOL_FIG_OUT` set; see that folder's `README.md`.
+
+**Table A.10 — a note the figures make visible: κ = 0 at K = 1000.** Validity and attempts to fill
+the pool for that arm against κ 5/10/50 at the same K, flagged before it is read as a κ effect. A
+y-scale seed-43 replicate would settle it directly.
+
+*Takeaway:* A healthy arm with a poor validity rate; on the pProp scale the same gap is far smaller
+and its sign is not even stable across seeds (Table 5.2).
+
+**Table A.11 — claim / what was measured / verdict.** Two wrong explanations, both plausible and both
+killed by measurement: that the y-scale mean already carries a hidden uncertainty bonus by Jensen
+(measured, it leaves the ranking untouched and is *negatively* correlated with `SD_pProp`), and that
+κ is inert (too strong — y-scale κ = 50 moved the top 1% by a quarter).
+
+*Takeaway:* The κ = 0 arms were genuinely greedy, so the y-scale κ axis was *confounded* rather than
+uncertainty being useless.
+
+*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.1.

@@ -11,6 +11,7 @@ See section 7 of ``MINIMOL_UCB_KLADDER_PLAN.md``.
 So the score is
 
     ucb = mean_pProp + kappa * SD_pProp      (moments on the network's own output scale)
+    ucb = min(ucb, peak of g)                (g falls past its peak, near pProp 6.32)
     value = g(ucb)                           (mapped through the hit-rate model ONCE)
 
 The single, final mapping is what keeps the reward in hit-rate units, so ``K`` -- the reward
@@ -39,11 +40,16 @@ __all__ = ["MCDropoutPPropUCB"]
 _CostWeighting = Callable[[list[float], list[Candidate]], list[float]]
 
 #: What the surrogate must provide beyond the plain :class:`Surrogate` contract.
-_REQUIRED = ("sample_training_pprop", "predict_pprop_moments", "to_y_double")
+_REQUIRED = (
+    "sample_training_pprop",
+    "predict_pprop_moments",
+    "to_y_double",
+    "peak_pprop",
+)
 
 
 class MCDropoutPPropUCB(Acquisition):
-    """``g(mean_pProp + kappa * SD_pProp)`` from an MC-dropout surrogate's pProp passes.
+    """``g(min(mean_pProp + kappa * SD_pProp, peak))`` from an MC-dropout surrogate's pProp passes.
 
     :meth:`score` reads the surrogate's kept pool draws, so it agrees exactly with the saved
     pProp samples. :meth:`score_with_log`, which the S3-GFN sampler uses for the training reward
@@ -121,11 +127,15 @@ class MCDropoutPPropUCB(Acquisition):
         return self.surrogate
 
     def _combine(self, mean: np.ndarray, std: np.ndarray) -> list[float]:
-        """``g(mean + kappa * std)``, with a rejected molecule scored ``0.0``."""
+        """``g(min(mean + kappa * std, peak))``, with a rejected molecule scored ``0.0``.
+
+        The cap stops the uncertainty bonus from ever lowering a score.
+        """
         ucb = np.asarray(mean, dtype=np.float64) + self.kappa * np.asarray(
             std, dtype=np.float64
         )
         rejected = np.isnan(ucb)
+        ucb = np.minimum(ucb, self._attached().peak_pprop())
         values = self._attached().to_y_double(np.where(rejected, 0.0, ucb))
         values = np.where(rejected, 0.0, values)
         return values.tolist()
