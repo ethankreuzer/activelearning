@@ -2,7 +2,7 @@
 
 Copied from ../../ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/gp-arms/arms.py; the four kappas take the place of the three surrogates.
 The ladder is staged (MINIMOL_UCB_KLADDER_PLAN.md): K = 30, 100, 300 at seed 42 for every kappa,
-K = 1000 and seed 43 only for some, so a script asks seeds_for() what is on disk. An arm that hit
+K = 500, K = 1000 and seed 43 only for some, so a script asks seeds_for() what is on disk. An arm that hit
 the attempt cap has training and generation files but no pool.
 
 To draw the figures from another root (the smoke arm), set MINIMOL_LADDER_ROOT,
@@ -21,6 +21,8 @@ SUFFIX = os.environ.get("MINIMOL_LADDER_SUFFIX", "")
 OUT = Path(os.environ.get("MINIMOL_FIG_OUT", Path(__file__).parent))
 OUT.mkdir(parents=True, exist_ok=True)
 LOGS = REPO / "slurm_logs"
+# Arms whose results are not under ROOT (K = 500) are read from here.
+SCRATCH = Path("/network/scratch/k/kreuzere/activelearning/k_ladder_minimol_pprop")
 
 KAPPAS = [0, 2]
 #: Every pProp-scale arm is desalted, so the suffix is part of the surrogate label.
@@ -36,7 +38,7 @@ EVAL_CSV = {f"minimol-pprop-ucb{k}-desalt": PRIOR / f"kappa{k}/eval/gp_molformer
             for k in KAPPAS}
 
 ALL_SEEDS = [42, 43]
-KS = [30, 100, 300, 1000]
+KS = [30, 100, 300, 500, 1000]
 
 #: The log-score column the pProp-scale acquisition writes.
 LOG_SCORE = "score_pprop_ucb_log"
@@ -95,7 +97,10 @@ def generation_progress(surrogate, k, seed):
 
 def arm(surrogate, k, seed):
     """Path to one arm's output directory."""
-    return ROOT / arm_name(surrogate, k, seed)
+    name = arm_name(surrogate, k, seed)
+    if not (ROOT / name / GENERATION).exists() and (SCRATCH / name).exists():
+        return SCRATCH / name
+    return ROOT / name
 
 
 def ks_for(surrogate):

@@ -1,9 +1,9 @@
-"""Within-pool max Tanimoto as violin plots: one subfigure per K (2 x 2 layout), one violin per kappa.
+"""Within-pool max Tanimoto as violin plots: one subfigure per K (2 x 3 layout), one violin per kappa.
 
 y = each pool molecule's max Tanimoto to any OTHER pool molecule (pool_diversity_round_0001.npz, all seeds
 pooled); x = kappa. Each violin is a Gaussian KDE over every value (all of them, including the
 near-identical spike at 1.0), with a median line, the 25th-75th percentile bar and the median value
-written beside it. The y-axis is shared across all four subfigures.
+written beside it. The y-axis is shared across all five subfigures.
 
 Seeds per violin are printed under each one (arms.py); a violin pools them.
 Usage: python plot_pool_max_sim_violin.py
@@ -16,7 +16,7 @@ import numpy as np
 
 from arms import ALL_SEEDS, DIVERSITY, arm, seeds_for, OUT, SURR, CLS_COL, CLS_SHORT
 
-KS = [30, 100, 300, 1000]  # 2 x 2 grid, row by row
+KS = [30, 100, 300, 500, 1000]  # 2 x 3 grid, row by row, last cell blank
 
 def load(s, k):
     """Pooled max_sim over every seed of this arm that has a diversity file."""
@@ -26,7 +26,8 @@ def load(s, k):
     values = [np.load(arm(s, k, sd) / DIVERSITY)["max_sim"] for sd in seeds]
     return np.concatenate(values), seeds
 
-fig, axes = plt.subplots(2, 2, figsize=(13, 9), sharey=True)
+fig, axes = plt.subplots(2, 3, figsize=(17, 9), sharey=True)
+axes.flat[-1].axis("off")
 for ax, k in zip(axes.flat, KS):
     labels = []
     for j, s in enumerate(SURR):

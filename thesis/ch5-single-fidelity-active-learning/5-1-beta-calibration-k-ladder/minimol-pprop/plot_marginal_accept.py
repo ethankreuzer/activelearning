@@ -16,7 +16,7 @@ from matplotlib.lines import Line2D
 
 from arms import GENERATION, arm, generation_progress, ks_for, seeds_for, OUT, SURR, CLS_COL, CLS_NAME, STEPS
 
-KS = [30, 100, 300, 1000]
+KS = [30, 100, 300, 500, 1000]
 WINDOW = 12  # progress lines per smoothing window
 
 
@@ -35,7 +35,7 @@ def marginal(points):
 # row (same K, different surrogate), which is where the decaying-vs-flat contrast lives.
 # Seeds are told apart by shade, a capped arm by a dashed line ending in a cross.
 SEED_SHADE = {42: 0.45, 43: 0.62, 44: 0.80, 45: 1.0}
-fig, axes = plt.subplots(len(KS), len(SURR), figsize=(17, 13), sharey=True, sharex=True)
+fig, axes = plt.subplots(len(KS), len(SURR), figsize=(17, 16), sharey=True, sharex=True)
 for row, k in enumerate(KS):
     for col, s in enumerate(SURR):
         ax = axes[row, col]
