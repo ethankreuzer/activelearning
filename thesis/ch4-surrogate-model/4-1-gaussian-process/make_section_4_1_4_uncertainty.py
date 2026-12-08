@@ -102,7 +102,7 @@ def fig_allocation(sets=("val", "gpmol")):
         # drawn at the printed width; title and explanation live in the LaTeX caption
         with plt.rc_context({"font.size": 8, "axes.titlesize": 9, "axes.labelsize": 8.5, "xtick.labelsize": 7.5,
                              "ytick.labelsize": 7.5, "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
-            fig, axes = plt.subplots(1, len(use), figsize=(6.5 if len(use) == 2 else 3.6, 3.45), sharey=True,
+            fig, axes = plt.subplots(1, len(use), figsize=(6.5, 3.45), sharey=True,
                                      squeeze=False, layout="constrained")
             for ax, (sub, sname) in zip(axes[0], use):
                 for k in SURR:
