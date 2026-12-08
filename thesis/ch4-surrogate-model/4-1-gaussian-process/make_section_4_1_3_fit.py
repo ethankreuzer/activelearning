@@ -86,22 +86,27 @@ def fig_3_2_1():
             n=n, bias=np.bincount(idx, weights=e, minlength=len(centers)) / np.maximum(n, 1),
             rmse=np.sqrt(np.bincount(idx, weights=e ** 2, minlength=len(centers)) / np.maximum(n, 1)))
     keep = prof["exact"]["n"] >= 50  # same rule as the old figure; the set is the same for every surrogate
-    fig, axes = plt.subplots(1, 2, figsize=(13.5, 5.8))
-    for ax, k, ylabel, title in [(axes[0], "rmse", "RMSE (score units)", "RMSE"),
-                                 (axes[1], "bias", "Mean prediction − truth\n(negative = under-prediction)", "Signed bias")]:
-        for key, (name, _) in SURR.items():
-            ax.plot(centers[keep], prof[key][k][keep], color=COL[key], marker="o", ms=5, lw=2.4, label=name)
-        for x in (BULK_MAX, HIT_MIN):
-            ax.axvline(x, color="#888888", ls=":", lw=1.6)
-        if k == "bias":
-            ax.axhline(0, color="#888888", lw=1.0)
-        old.lab(ax, "True score y (binned)", ylabel, title)
-    handles = [Line2D([], [], color=COL[k], marker="o", lw=2.4, label=SURR[k][0]) for k in SURR]
-    fig = _finish(fig, "Figure 3.2.1 — Fit by score range on Validation, three surrogates", handles,
-                  "Validation set, 20k training molecules, true score binned in steps of 0.06 (bins under 50 molecules dropped). "
-                  "All three surrogates use the lengthscale prior; PLL and ELBO at 10,000 steps. Dotted verticals mark the enriched "
-                  "(y ≥ 0.26) and hit (y ≥ 0.52) bands.")
-    fig.savefig(OUT / "fig3_2_1_error_by_true_y_bin.png", dpi=200, bbox_inches="tight")
+    # Drawn at the printed width (no title or footnote; those live in the LaTeX caption), so font sizes are true sizes.
+    with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "xtick.labelsize": 8.5,
+                         "ytick.labelsize": 8.5, "legend.fontsize": 9, "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
+        fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.1), layout="constrained")
+        for ax, k, ylabel, title in [(axes[0], "rmse", "RMSE", "RMSE"),
+                                     (axes[1], "bias", "Mean of (predicted − true)", "Signed bias")]:
+            for key, (name, _) in SURR.items():
+                ax.plot(centers[keep], prof[key][k][keep], color=COL[key], marker="o", ms=4, lw=1.4, label=name)
+            for x, text in ((BULK_MAX, "pProp ≥ 3.5"), (HIT_MIN, "pProp ≥ 5")):
+                ax.axvline(x, color="#666666", ls="-", lw=0.8)
+                # labels sit at the bottom of the RMSE panel and the top of the bias panel, clear of the curves
+                ax.text(x + 0.008, 0.03 if k == "rmse" else 0.97, text, transform=ax.get_xaxis_transform(),
+                        rotation=90, ha="left", va="bottom" if k == "rmse" else "top", fontsize=8, color="#444444")
+            if k == "rmse":
+                ax.set_ylim(bottom=0)
+            else:
+                ax.axhline(0, color="#666666", lw=0.8)
+            old.lab(ax, "True binding probability y", ylabel, title)
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="outside lower center", ncol=3, frameon=False)
+        fig.savefig(OUT / "fig3_2_1_error_by_true_y_bin.png", dpi=400)
     plt.close(fig)
     print("wrote fig3_2_1_error_by_true_y_bin.png")
 
