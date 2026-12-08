@@ -206,39 +206,32 @@ def table_nlpd_crps():
 # the SD-mean coupling reappears as a spurious SD-|error| correlation. Conditioning on the
 # prediction holds that confounder fixed.
 def fig_within_bin():
+    """Validation only: after relabelling GP-Molformer has essentially one populated 0.06 bin."""
     edges = old.YBIN_EDGES
     centers = 0.5 * (edges[:-1] + edges[1:])
     nb = len(centers)
-    fig, ax0 = plt.subplots(1, 1, figsize=(8.2, 6.2))
-    axes = [ax0]
-    for ax, (ds, dname) in zip(axes, SETS[:1]):  # Validation only: after relabelling GP-Molformer has essentially one populated 0.06 bin
-        last_edge = 0.0
+    # drawn at the printed width; title and explanation live in the LaTeX caption
+    with plt.rc_context({"font.size": 8, "axes.labelsize": 8.5, "xtick.labelsize": 7.5, "ytick.labelsize": 7.5,
+                         "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
+        fig, ax = plt.subplots(figsize=(6.5, 3.1), layout="constrained")
         for k in SURR:
-            d = load(k, ds, ["y", "mean", "std_latent"])
+            d = load(k, "val", ["y", "mean", "std_latent"])
             err = (d["mean"] - d.y).abs().to_numpy()
             lat = d.std_latent.to_numpy()
             idx = np.clip(np.digitize(d["mean"].to_numpy(), edges) - 1, 0, nb - 1)
             rho = np.array([spearmanr(lat[idx == b], err[idx == b])[0] if (idx == b).sum() >= 50 else np.nan
                             for b in range(nb)])
             ok = ~np.isnan(rho)
-            last_edge = max(last_edge, float(edges[np.where(ok)[0].max() + 1]))
-            ax.plot(centers[ok], rho[ok], color=COL[k], lw=2.8, marker="o", ms=7, zorder=3)
-        for x in (0.262, 0.525):
-            ax.axvline(x, color="#888888", ls=":", lw=1.6)
-        ax.axhline(0, color="#444444", lw=1)
+            ax.plot(centers[ok], rho[ok], color=COL[k], lw=1.4, marker="o", ms=4, zorder=3,
+                    label=SURR[k][0].split(",")[0])
+        ax.axhline(0, color="#444444", lw=0.8)
         ax.set_ylim(-1, 1)
-        if ds == "gpmol":  # crop to the right edge of the last plotted bin
-            ax.set_xlim(0, last_edge)
-        old.lab(ax, "Predicted score (bin centre; bins of 0.06)",
-                "Spearman: latent SD vs |error| within the bin\n(positive = more uncertain where more wrong)", dname)
-    finish(fig, "fig3_3_3_within_bin_rank.png",
-           "Figure 3.3.3 — Among molecules the model scores alike, does latent uncertainty rank the errors?",
-           "20k training molecules, lengthscale prior on; PLL and ELBO at 10,000 steps. Each point is the Spearman correlation between a "
-           "molecule's latent standard deviation and its absolute prediction error within one bin of the PREDICTED score (width 0.06; "
-           "bins under 50 molecules dropped). Binning on the prediction, not on the true score, is what removes the part of the "
-           "SD-error correlation that runs through the mean. Validation set. Dotted verticals mark the enriched (0.26) and hit (0.52) "
-           "thresholds. The GP-Molformer panel is omitted: after relabelling its scores are almost all below 0.06, so only one bin has "
-           "enough molecules.", legend_handles())
+        ax.set_title("Validation set", fontsize=9)
+        old.lab(ax, "Predicted mean (bin centre)", "Spearman: latent SD vs. |error|")
+        fig.legend(loc="outside lower center", ncol=3, frameon=False, fontsize=8)
+        fig.savefig(OUT / "fig3_3_3_within_bin_rank.png", dpi=400)
+    plt.close(fig)
+    print("wrote fig3_3_3_within_bin_rank.png")
 
 
 if __name__ == "__main__":
