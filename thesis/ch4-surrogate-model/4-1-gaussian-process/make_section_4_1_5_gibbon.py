@@ -118,48 +118,58 @@ def fig_support():
 
 
 def fig_log_distribution():
-    rng = np.random.default_rng(0)
+    """Violins of log GIBBON. Whole Validation is rebuilt from the acquisition slice by weighting each sampled bulk molecule."""
+    n_bulk_full = 200_037  # bulk (block 0) molecules in the 230,887-molecule Validation set
     half = 0.22
-    fig, axes = plt.subplots(1, 2, figsize=(12.5, 7.4), sharey=True)
-    hi_all = 0.0
-    lo_all = np.inf
-    for ax, (ds, dname) in zip(axes, SETS):
-        n_mol = None
-        for i, k in enumerate(SURR):
-            _, arm, sweep, _ = SURR[k]
-            x = pd.read_csv(AMPC / sweep / arm / "eval" / f"{FILES[ds]}.csv", usecols=["score_gibbon_log"]).score_gibbon_log.dropna().to_numpy()
-            n_mol = len(x)
-            mag = -x
-            assert (mag > 0).all()
-            hi_all, lo_all = max(hi_all, mag.max()), min(lo_all, mag.min())
-            u = np.log10(mag)  # full range: the violin reaches the best molecule
-            sub = rng.choice(u, size=min(20000, len(u)), replace=False)
-            grid = np.linspace(u.min(), u.max(), 300)
-            dens = gaussian_kde(sub, bw_method=0.15)(grid)
-            w = half * np.sqrt(dens / dens.max())  # sqrt width keeps the sparse tail visible
-            ax.fill_betweenx(10 ** grid, i - w, i + w, facecolor=COL[k], edgecolor="black", linewidth=0.9, alpha=0.85, zorder=2)
-            med = float(np.median(mag))
-            ax.scatter(i, med, s=70, color="white", edgecolors="black", linewidths=1.5, zorder=5)
-            ax.annotate(f"median −{med:,.0f}", (i, med), xytext=(0, -26), textcoords="offset points", ha="center", fontsize=10.5,
-                        bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.5), zorder=6)
-        ax.set_yscale("log")
-        ax.set_xticks(range(len(SURR)))
-        ax.set_xticklabels([SURR[k][0].replace(", ", ",\n") for k in SURR])
-        ax.set_xlim(-0.6, 2.9)
-        old.lab(ax, "", "Log GIBBON acquisition value\n(natural log; log-scaled axis)", f"{dname} (n = {n_mol:,})")
-        ax._no_axes_labels = True
-    for ax in axes:
-        ax.set_ylim(hi_all * 1.6, lo_all / 1.6)  # inverted: 0 (best) at the top, one scale for both panels
-        ax.yaxis.set_major_locator(FixedLocator([1, 10, 100, 1000]))
-        ax.yaxis.set_minor_locator(NullLocator())
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda t, _: f"−{t:,.0f}"))
-        ax.tick_params(axis="y", labelleft=True)
-    finish(fig, "fig3_4_2_log_gibbon_distribution.png",
-           "Figure 3.4.2 — Distribution of raw log GIBBON acquisition values, three surrogates",
-           "Per-molecule log GIBBON scores over the evaluation set, as saved, with no log-score floor. Log GIBBON is negative, so the y-axis "
-           "shows its magnitude on a log scale, inverted: the top is 0 (highest acquisition value). Violins are density estimates on that "
-           "axis over the full range, so the top tip is the best molecule; width is proportional to the square root of density, with the "
-           "same maximum width for every violin; white dots are medians. One y-scale for both panels. " + NOTE, handles())
+    panels = [("val", False, "Validation set"), ("val", True, "Validation, pProp ≥ 3.5"), ("gpmol", False, "Prior set")]
+    medians = {}
+    with plt.rc_context({"font.size": 8, "axes.labelsize": 8.5, "xtick.labelsize": 7.5, "ytick.labelsize": 7.5,
+                         "axes.linewidth": 0.8, "grid.linewidth": 0.5}):
+        fig, axes = plt.subplots(1, 3, figsize=(6.5, 3.4), sharey=True, layout="constrained")
+        hi_all, lo_all = 0.0, np.inf
+        for ax, (ds, top_only, title) in zip(axes, panels):
+            for i, k in enumerate(SURR):
+                _, arm, sweep, _ = SURR[k]
+                cols = ["score_gibbon_log"] + (["block"] if ds == "val" else [])
+                d = pd.read_csv(AMPC / sweep / arm / "eval" / f"{FILES[ds]}.csv", usecols=cols).dropna()
+                weight = np.ones(len(d))
+                if ds == "val":
+                    bulk = (d.block == 0).to_numpy()
+                    if top_only:
+                        d, weight = d[~bulk], weight[~bulk]
+                    else:
+                        weight[bulk] = n_bulk_full / bulk.sum()
+                mag = -d.score_gibbon_log.to_numpy()
+                assert (mag > 0).all()
+                hi_all, lo_all = max(hi_all, mag.max()), min(lo_all, mag.min())
+                u = np.log10(mag)  # full range: the violin reaches the best molecule
+                grid = np.linspace(u.min(), u.max(), 300)
+                dens = gaussian_kde(u, bw_method=0.15, weights=weight)(grid)
+                w = half * np.sqrt(dens / dens.max())  # sqrt width keeps the sparse tail visible
+                # light tint with a coloured outline
+                ax.fill_betweenx(10 ** grid, i - w, i + w, facecolor=COL[k], alpha=0.18, linewidth=0, zorder=2)
+                ax.fill_betweenx(10 ** grid, i - w, i + w, facecolor="none", edgecolor=COL[k], linewidth=1.1, zorder=3)
+                order = np.argsort(mag)
+                cum = np.cumsum(weight[order]) / weight.sum()
+                med = float(mag[order][np.searchsorted(cum, 0.5)])
+                medians[(k, title)] = med
+                ax.hlines(med, i - 0.08, i + 0.08, color=COL[k], linewidth=1.5, zorder=5)  # short slit at the median
+                ax.annotate(f"−{med:,.0f}", (i + half, med), xytext=(1, 0), textcoords="offset points", ha="left",
+                            va="center", fontsize=6, bbox=dict(fc="white", ec="none", alpha=0.8, pad=0.5), zorder=6)
+            ax.set_yscale("log")
+            ax.set_xticks(range(len(SURR)))
+            ax.set_xticklabels([SURR[k][0].split(",")[0] for k in SURR], fontsize=7)
+            ax.set_xlim(-0.4, 2.75)
+            ax.set_title(title, fontsize=8.5)
+        axes[0].set_ylim(hi_all * 1.3, lo_all / 1.3)  # inverted: best at the top, one scale for all panels
+        axes[0].yaxis.set_major_locator(FixedLocator([1, 10, 100, 1000]))
+        axes[0].yaxis.set_minor_locator(NullLocator())
+        axes[0].yaxis.set_major_formatter(FuncFormatter(lambda t, _: f"−{t:,.0f}"))
+        axes[0].set_ylabel("Log GIBBON")
+        fig.savefig(OUT / "fig3_4_2_log_gibbon_distribution.png", dpi=400)
+    plt.close(fig)
+    print("wrote fig3_4_2_log_gibbon_distribution.png")
+    return medians
 
 
 def top100_enrichment(key, ds):
