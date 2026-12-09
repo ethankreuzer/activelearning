@@ -306,12 +306,12 @@ initial surrogate, though some do after retraining (at most 151 in rounds 2–3 
 **Table 4.1 — does κ change the reward ranking on pProp?** The labelled screen ranked by the capped
 score, with overlap against the κ = 0 top N and the average σ of the picks, as a mean of two seeds.
 
-| κ | 0 | 1 | 2 | 3 | 5 | 10 | 20 | 50 |
-|---|---|---|---|---|---|---|---|---|
-| overlap, top 10k | 100% | 98.5% | 96.9% | 95.1% | 90.8% | 54.7% | 10.7% | 6.0% |
-| overlap, top 25k | 100% | 97.8% | 95.4% | 92.8% | 87.7% | 77.3% | 26.8% | 15.0% |
-| average σ of top 10k | 0.227 | 0.228 | 0.230 | 0.232 | 0.237 | 0.254 | 0.231 | 0.200 |
-| screen molecules with mean + κ·σ > 6.32 (of 230,887) | 0 | 0 | 0 | 147 | 3,510 | 18,282 | 93,058 | 166,968 |
+| κ | 0 | 1 | 2 | 3 | 4 | 5 | 10 | 20 | 50 |
+|---|---|---|---|---|---|---|---|---|---|
+| overlap, top 10k | 100% | 98.5% | 96.9% | 95.1% | 93.0% | 90.8% | 54.7% | 10.7% | 6.0% |
+| overlap, top 25k | 100% | 97.8% | 95.4% | 92.8% | 90.3% | 87.7% | 77.3% | 26.8% | 15.0% |
+| average σ of top 10k | 0.227 | 0.228 | 0.230 | 0.232 | 0.234 | 0.237 | 0.254 | 0.231 | 0.200 |
+| screen molecules with mean + κ·σ > 6.32 (of 230,887) | 0 | 0 | 0 | 147 | 1,185 | 3,510 | 18,282 | 93,058 | 166,968 |
 
 *Takeaway:* Small κ shifts the ranking slightly towards higher σ. At very large κ more molecules tie
 at the cap than there are places, so the picks among them are effectively random.
@@ -321,33 +321,43 @@ CSV beside it.
 
 ### 4.2 Does that find more hits?
 
-**Table 4.2 — hits in the top 25k by κ, both thresholds, mean of two seeds.** The 230,887-molecule
-screen ranked by the capped score of section 4.1, the top 25,000 taken and true hits counted.
-Counts are averaged over two surrogate seeds and rounded to whole molecules. Among molecules at
-pProp ≥ 3.5 the mean's own Spearman against truth is only 0.645, so there is little headroom for a
-correction term of any kind.
+**Figure 4.1 — extra hits over greedy against κ, at a fixed 50k docking budget, by pool size.**
+Rank a pool by the capped score of section 4.1, dock the top 50,000, count true hits; the axis is
+that count minus the κ = 0 count for the same pool, in molecules. Pools are random subsamples of
+the 230,887-molecule screen (60k, 100k, 150k, all), so composition is held fixed and only size
+varies; seeds averaged, and three subsample draws averaged. κ grid 0, 0.5, 1, 1.5, 2, 2.5, 3, 4,
+5, 7.5, 10. One panel per hit definition.
 
-| true hits in top 25k | κ 0 | κ 1 | κ 2 | κ 3 | κ 5 | κ 10 |
-|---|---|---|---|---|---|---|
-| pProp ≥ 5 | 14,006 | 14,072 | 14,117 | **14,125** | 14,054 | 13,655 |
-| pProp ≥ 3.5 | 20,864 | 20,945 | **20,972** | 20,918 | 20,610 | 19,609 |
+Pool size, not budget, is the second variable because the rounds dock a fixed 50,000 from a
+generated pool whose size is a design choice. An earlier version varied the budget on the whole
+screen and quoted a gain of 129 molecules that holds only at one geometry.
 
-*Takeaway:* The pProp scale does not rescue κ: the best gain over κ = 0 is about 110 molecules at
-either threshold (under 1%), and by κ = 10 both counts are below κ = 0, by 2.5% and 6%.
+| pool (fraction docked) | greedy ≥ 5 | κ = 2, ≥ 5 | greedy ≥ 3.5 | κ = 2, ≥ 3.5 |
+|---|---|---|---|---|
+| 60k (83%) | 4,123 | +0 | 8,010 | +1 |
+| 100k (50%) | 6,774 | +5 | 12,933 | +29 |
+| 150k (33%) | 10,050 | +18 | 18,841 | +93 |
+| 231k, all (22%) | 15,194 | +42 | 26,808 | +129 |
 
-*Source:* `4-2-mcdropout-minimol-ucb/7_1_does_kappa_change_ranking/kappa_ranking_pprop.csv`
-(`hits5`, `hits35` at n = 25,000).
+*Takeaway:* What κ is worth is set by how much of the pool is docked. At 83% docked the ranking
+decides almost nothing and κ = 2 is worth 0 and 1 molecules; the gain grows monotonically as the
+pool grows, to 42 and 129 against the whole screen. Only the largest pool is selective enough for
+a large κ to do harm — its curves turn over near κ = 4, while the smaller pools stay flat or rise
+to κ = 10.
 
-**Figure 4.1 — hits at 25k against κ, both thresholds, both seeds.** Percentage change in hits at
-25k against κ = 0, one panel per hit definition and one line per seed, on a finer κ grid than Table
-4.2: 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10. The two panels peaking in different places is the
-threshold dependence of section 4.4.
+*Design consequence:* generate a pool several times the docking budget, or the uncertainty term is
+wasted effort at any κ.
 
-*Takeaway:* The optimum is real, reproducible across seeds and worth under 1%, flat between κ 1.5
-and 3 and below κ = 0 by κ 4 at pProp ≥ 3.5 and by κ 7.5 at pProp ≥ 5.
+*The ceiling.* The screen holds 15,887 molecules at pProp ≥ 5 and 30,887 at ≥ 3.5 in total, so
+greedy against the full pool already takes 96% and 87% of every hit there is. The screen is also
+itself an enriched, greedily selected set, so it under-represents the uncertain regions κ exists
+to exploit: these counts are a floor, not an estimate. Among molecules at pProp ≥ 3.5 the mean's
+own Spearman against truth is only 0.645, so there is little headroom for a correction term of any
+kind.
 
-*Source:* `4-2-mcdropout-minimol-ucb/8_2_kappa_on_the_screen/hits_vs_kappa.png`, drawn by
-`plot_hits_vs_kappa.py` over the screen CSV and both seeds' `predictions_screen.csv`.
+*Source:* `4-2-mcdropout-minimol-ucb/4-2-4-the-ucb-weight-kappa/3-kappa-on-the-screen/
+hits_vs_kappa.png`, drawn by `plot_hits_vs_kappa.py` over the screen CSV and both seeds'
+`predictions_screen.csv`.
 
 ### 4.3 Does it hold under retraining?
 

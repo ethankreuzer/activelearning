@@ -1,20 +1,26 @@
-"""Figure 4.2.4.1: kappa on the labelled screen, where the answer is known.
+"""Figure 4.2.4.1: what kappa is worth at a fixed docking budget, against the size of the pool.
 
-Rank the 230,887-molecule screen by the capped score `min(mean + kappa*SD, 6.32)` on pProp, ties
-broken at random, take the top 25,000 and count true hits. This is the measurement kappa = 2 was
-chosen on: it uses labels, and it uses the molecules the question is about, unlike the prior-set
-overlap criterion it replaced. One panel per hit definition, one line per surrogate seed, plotted
-as the percentage change against that seed's own kappa = 0 count so the two seeds are comparable
-despite different baselines.
+Rank a pool by the capped score `min(mean + kappa*SD, 6.32)` on pProp, ties broken at random,
+dock the top 50,000 and count true hits. The axis is the EXTRA hits over greedy, in molecules:
+hits at this kappa minus hits at kappa = 0 for the same pool. Seeds averaged.
 
-The y axes are NOT shared: the >= 5 panel spans about 3.5 points and the >= 3.5 panel about 6.5,
-and forcing one scale would flatten the first into a line. Read the axis before comparing panels.
+Why pool size is the second variable. The active-learning rounds dock a fixed 50,000 molecules
+from a GFlowNet-generated pool whose size is a design choice, so what kappa is worth is not a
+single number: if nearly the whole pool is docked the ranking decides almost nothing and no
+acquisition rule can help, and kappa only has room when the pool is several times the budget. An
+earlier version of this figure varied the budget on the whole screen instead, which conflated the
+two and quoted a gain of 129 molecules that only holds at one geometry.
+
+The pools are random subsamples of the 230,887-molecule labelled screen, so composition is held
+fixed and size is the only thing that varies; subsampled pools are averaged over REPS draws. The
+screen is itself an enriched, greedily selected set, so it under-represents the uncertain regions
+kappa exists to exploit -- these counts are a floor, and the limitation belongs in the text.
 
 House style (section 4.1): no in-figure title and no statistics box, those live in the LaTeX
-caption, so the font sizes here are true sizes. One colour, since both panels are the same
-surrogate; the seeds are told apart by marker, both lines solid. The dashed vertical is the chosen
-kappa = 2 and is left unlabelled -- the kappa = 0 baseline counts, the per-panel optimum and what
-the dashed line marks all belong in the caption, and are printed by this script rather than drawn.
+caption, so the font sizes here are true sizes. One hue, since every line is the same surrogate;
+pool size is ordinal and is carried by lightness and by marker, all lines solid. The dashed
+vertical is the chosen kappa = 2, left unlabelled for the caption. The y limits clip the large-
+kappa collapses, whose values the caption gives.
 
 Usage: python plot_hits_vs_kappa.py
 """
@@ -36,27 +42,38 @@ from chapter_common import hit_rate_table, screen_predictions, top_weights  # no
 import make_chapter_figures as old  # noqa: E402  (theme and label helper only)
 
 plt = old.plt
-SURR = "#0072B2"                     # one surrogate, so one colour
 KAPPA_CHOSEN = 2.0
 KAPPAS = np.array([0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10])
-SEEDS = [("seed0", "o", "seed 0"), ("seed1", "s", "seed 1")]
-N_PICK = 25_000
+SEEDS = ("seed0", "seed1")
 THRESHOLDS = (5.0, 3.5)
+N_DOCK = 50_000
+REPS = 3
+SEED_RNG = 0
+# One hue (the surrogate), lightness ordered by pool size.
+POOLS = ((60_000, "#BBD8EC", "^", "60k pool"),
+         (100_000, "#6BAAD2", "s", "100k pool"),
+         (150_000, "#2E7BAC", "D", "150k pool"),
+         (None, "#00405E", "o", "231k pool (all)"))
 
 grid, table = hit_rate_table()
 peak = grid[np.argmax(table)]
+pred = {s: screen_predictions(s) for s in SEEDS}
+M = len(pred[SEEDS[0]][0])
+rng = np.random.default_rng(SEED_RNG)
 
-curves = {}
-for seed, _, _ in SEEDS:
-    truth, mean, sd = screen_predictions(seed)
-    for edge in THRESHOLDS:
+
+def extra_hits(idx, edge):
+    """Mean over seeds of (hits at each kappa) - (hits at kappa = 0), for one pool."""
+    per_seed = []
+    for seed in SEEDS:
+        truth, mean, sd = (a[idx] for a in pred[seed])
         hit = truth >= edge
-        counts = [top_weights(np.minimum(mean + k * sd, peak), N_PICK)[hit].sum() for k in KAPPAS]
-        curves[(seed, edge)] = np.array(counts, dtype=float)
-        pct = 100 * (counts - counts[0]) / counts[0]
-        print(f"{seed} >= {edge}: kappa 0 = {counts[0]:,.0f}; best {KAPPAS[int(np.argmax(counts))]:g} "
-              f"at {pct.max():+.2f}%; at kappa 2 {pct[KAPPAS == KAPPA_CHOSEN][0]:+.2f}%; "
-              f"at kappa 10 {pct[-1]:+.2f}%")
+        counts = np.array([top_weights(np.minimum(mean + k * sd, peak), N_DOCK)[hit].sum()
+                           for k in KAPPAS])
+        per_seed.append(counts)
+    counts = np.mean(per_seed, axis=0)
+    return counts[0], counts - counts[0]
+
 
 with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9,
                      "xtick.labelsize": 8.5, "ytick.labelsize": 8.5, "legend.fontsize": 8,
@@ -65,14 +82,25 @@ with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9,
     for ax, edge in zip(axes, THRESHOLDS):
         ax.axhline(0, color="#888888", lw=0.9, zorder=1)
         ax.axvline(KAPPA_CHOSEN, color="#888888", ls="--", lw=1.0, zorder=1)
-        for seed, mark, label in SEEDS:
-            c = curves[(seed, edge)]
-            ax.plot(KAPPAS, 100 * (c - c[0]) / c[0], "-", color=SURR, lw=1.6, marker=mark,
-                    ms=3.4, label=label, zorder=3)
+        for pool, colour, mark, label in POOLS:
+            if pool is None:
+                base, curve = extra_hits(np.arange(M), edge)
+                size = M
+            else:
+                runs = [extra_hits(rng.choice(M, pool, replace=False), edge) for _ in range(REPS)]
+                base = float(np.mean([r[0] for r in runs]))
+                curve = np.mean([r[1] for r in runs], axis=0)
+                size = pool
+            ax.plot(KAPPAS, curve, "-", color=colour, lw=1.6, marker=mark, ms=3.4, label=label,
+                    zorder=3)
+            print(f">= {edge} pool {size:,} ({N_DOCK / size:.0%} docked): greedy {base:,.0f} hits; "
+                  f"best kappa {KAPPAS[int(np.argmax(curve))]:g} at {curve.max():+,.0f}; "
+                  f"kappa 2 {curve[KAPPAS == KAPPA_CHOSEN][0]:+,.0f}; kappa 10 {curve[-1]:+,.0f}")
         ax.set_xlim(0, 10)
-        old.lab(ax, r"UCB weight $\kappa$", r"Hits at 25k vs $\kappa = 0$ (%)",
+        ax.set_ylim(-150, 200)
+        old.lab(ax, r"UCB weight $\kappa$", "Extra hits vs greedy (molecules)",
                 f"true pProp $\\geq$ {edge:g}")
         ax.legend(frameon=False, loc="lower left")
     fig.savefig(HERE / "hits_vs_kappa.png", dpi=400)
 plt.close(fig)
-print("wrote hits_vs_kappa.png")
+print(f"\ndocking budget fixed at {N_DOCK:,}; wrote hits_vs_kappa.png")

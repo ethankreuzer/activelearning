@@ -17,7 +17,7 @@ for _p in Path(__file__).resolve().parents:  # chapter_common.py, make_chapter_f
         sys.path.insert(0, str(_p))
 from chapter_common import hit_rate_table, screen_predictions, top_weights  # noqa: E402
 
-KAPPAS = [0, 1, 2, 3, 5, 10, 20, 50]
+KAPPAS = [0, 1, 2, 3, 4, 5, 10, 20, 50]  # 4 included: the screen optimum of Figure 4.1
 grid, table = hit_rate_table()
 peak = grid[np.argmax(table)]
 
