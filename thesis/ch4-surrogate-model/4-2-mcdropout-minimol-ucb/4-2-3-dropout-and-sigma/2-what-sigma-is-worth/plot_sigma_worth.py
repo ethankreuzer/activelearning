@@ -79,7 +79,7 @@ with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, 
         a.bar(x + off, mean_band[:, j], 0.4, color=colour, label=label, zorder=2)
     a.set_ylim(0, 0.95)
     a.set_xticks(x, BAND_LABELS)
-    old.lab(a, "SD band, at matched prediction", "pProp units", "(a) What SD is worth")
+    old.lab(a, "SD band, at matched prediction", "Error and SD (pProp units)", "(a) What SD is worth")
     a.legend(frameon=False, loc="upper left")
 
     for s in range(len(SEEDS)):
