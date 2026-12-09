@@ -15,7 +15,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+for _p in Path(__file__).resolve().parents:  # chapter_common.py, make_chapter_figures.py
+    if (_p / "chapter_common.py").exists() or (_p / "make_chapter_figures.py").exists():
+        sys.path.insert(0, str(_p))
 from chapter_common import C_K0, C_K2, KS, pool_pprop_mean, save  # noqa: E402
 
 CUTS = np.linspace(3.0, 5.6, 80)

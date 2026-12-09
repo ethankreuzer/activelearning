@@ -10,7 +10,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+for _p in Path(__file__).resolve().parents:  # chapter_common.py, make_chapter_figures.py
+    if (_p / "chapter_common.py").exists() or (_p / "make_chapter_figures.py").exists():
+        sys.path.insert(0, str(_p))
 from chapter_common import GRID, hit_rate_table, screen_predictions  # noqa: E402
 
 grid, table = hit_rate_table()

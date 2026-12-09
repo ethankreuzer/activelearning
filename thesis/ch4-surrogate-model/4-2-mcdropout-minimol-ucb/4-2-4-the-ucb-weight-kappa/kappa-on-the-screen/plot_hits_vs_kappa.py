@@ -15,7 +15,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+for _p in Path(__file__).resolve().parents:  # chapter_common.py, make_chapter_figures.py
+    if (_p / "chapter_common.py").exists() or (_p / "make_chapter_figures.py").exists():
+        sys.path.insert(0, str(_p))
 from chapter_common import hit_rate_table, save, screen_predictions, top_weights  # noqa: E402
 
 KAPPAS = np.array([0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10])

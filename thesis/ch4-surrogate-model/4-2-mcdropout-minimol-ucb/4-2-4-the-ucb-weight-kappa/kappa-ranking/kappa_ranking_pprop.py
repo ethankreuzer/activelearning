@@ -12,7 +12,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+for _p in Path(__file__).resolve().parents:  # chapter_common.py, make_chapter_figures.py
+    if (_p / "chapter_common.py").exists() or (_p / "make_chapter_figures.py").exists():
+        sys.path.insert(0, str(_p))
 from chapter_common import hit_rate_table, screen_predictions, top_weights  # noqa: E402
 
 KAPPAS = [0, 1, 2, 3, 5, 10, 20, 50]

@@ -1,0 +1,9 @@
+kappa,seed,picks,n,fall_pct_without_new_labels,fall_pct_with_new_labels
+0,0,added,5000,-1.41,19.4
+0,0,not_added,5000,-1.66,19.94
+0,1,added,5000,1.33,26.9
+0,1,not_added,5000,1.03,26.84
+20,0,added,5000,2.06,27.35
+20,0,not_added,5000,1.91,27.35
+20,1,added,5000,5.67,33.29
+20,1,not_added,5000,5.63,32.75
