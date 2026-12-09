@@ -362,28 +362,16 @@ kind.
 hits_vs_kappa.png`, drawn by `plot_hits_vs_kappa.py` over the screen CSV and both seeds'
 `predictions_screen.csv`.
 
-### 4.3 Does it hold under retraining?
+### 4.3 Retraining, and why it is not settled here
 
-Both replays run three rounds of 10,000 picks from the 230,887-molecule screen, with true labels
-standing in for docking and the surrogate refit from scratch on the 300k set plus all picks so far,
-two seeds per κ.
+Every κ result above scores a **frozen** surrogate, so the obvious question is whether the choice
+survives a model that moves. It is not answered here: the multi-round arms of chapter 6 answer it
+properly, with the surrogate refit between real docking rounds, and anything this chapter could
+say would be superseded by them.
 
-**Table 4.3 — cumulative hits (pProp ≥ 5) on the pProp-scale score `g(mean + κ·σ)`, κ = 0 against
-κ = 2.** The pool holds 15,767 hits; picking at random would give about 2,049 after three rounds.
-
-| κ | seed | after round 1 | after round 2 | after round 3 |
-|---|---|---|---|---|
-| 0 | 0 | 8,782 | 13,265 | 14,525 |
-| 0 | 1 | 8,752 | 13,283 | 14,520 |
-| 2 | 0 | 8,778 | 13,326 | 14,588 |
-| 2 | 1 | 8,756 | 13,258 | 14,553 |
-
-*Takeaway:* κ = 2 ends ahead in both seeds, by 63 and 33 hits (about 0.3%), but the two are level
-after round 1 and mixed after round 2, so retraining neither overturns the choice nor shows a
-meaningful gain.
-
-*Source:* `finetune_minimol/outputs/kappa_replay_pprop/kappa{0,2}/seed{0,1}/round*/metrics.json`;
-`src/kappa_replay.py --score-scale pprop`, jobs 12119639 and 12119971 (the second resumed the first).
+A three-round replay with true labels standing in for docking was run and used to sit here. It is
+appendix material now — it neither changes the decision nor could have, since it ends holding 92%
+of the pool's hits. See "The three-round pProp replay" below.
 
 ### 4.4 The decision and its limits
 
@@ -951,6 +939,43 @@ behind each mean, with the random-picking line and the pool's total for referenc
 *Source:* `4-2-mcdropout-minimol-ucb/5_2_three_round_replay/replay_cumulative_hits.png`, drawn by
 `plot_replay_hits.py` over `finetune_minimol/outputs/kappa_replay/kappa*/seed*/round*/metrics.json`;
 `src/kappa_replay.py`, jobs 12009144 and 12009145.
+
+### The three-round pProp replay (cut from section 4.3)
+
+Cut from the body because chapter 6's multi-round arms answer the same question with real rounds. Three rounds of 10,000 picks from the 230,887-molecule screen, true labels standing in for docking,
+the surrogate refit from scratch each round on the 300k set plus every pick so far. Two seeds per κ,
+κ = 0 against κ = 2, scored on pProp, without the cap. Each round takes 10,000 of the ~220,000 still
+unpicked, about 4.5%, which is a shallow selection: Figure 4.1 shows the uncertainty term has little
+room at that depth, so round 1 is a control and the refits are the question.
+
+**Table 4.3 — cumulative true hits over three rounds, κ = 0 against κ = 2, both definitions, per
+seed.** The screen holds 15,767 molecules at pProp ≥ 5 and 30,887 at ≥ 3.5; picking at random gives
+about 2,049 of the former after three rounds.
+
+| κ | seed | ≥ 5 r1 | ≥ 5 r2 | ≥ 5 r3 | ≥ 3.5 r1 | ≥ 3.5 r2 | ≥ 3.5 r3 |
+|---|---|---|---|---|---|---|---|
+| 0 | 0 | 8,782 | 13,265 | 14,525 | 9,977 | 18,359 | 23,010 |
+| 0 | 1 | 8,752 | 13,283 | 14,520 | 9,973 | 18,372 | 23,022 |
+| 2 | 0 | 8,778 | 13,326 | **14,588** | 9,975 | 18,372 | **23,193** |
+| 2 | 1 | 8,756 | 13,258 | **14,553** | 9,971 | 18,327 | **23,112** |
+
+κ = 2 minus κ = 0, by round: at ≥ 5, seed 0 −4 / +61 / +63 and seed 1 +4 / −25 / +33; at ≥ 3.5,
+seed 0 −2 / +13 / +183 and seed 1 −2 / −45 / +90.
+
+*Takeaway:* The pattern is the one a payback from exploring would make. Before any refit the two are
+level, as the shallow selection predicts; after two refits κ = 2 is ahead in both seeds on both
+definitions. But round 2 is mixed, so the separation is not monotone and rests on one round.
+
+*What it does not settle:* the gains are 0.3% and 0.6% of the hits already found, on two seeds, and
+the replay ends near the ceiling — after round 3 greedy holds 92.1% of the screen's ≥ 5 molecules
+and κ = 2 holds 92.4%. Only κ = 0 and 2 were run, so nothing is said about the κ = 3–4 region where
+the static counts of Figure 4.1 peak. Evidence that retraining does not overturn κ = 2, not that
+κ = 2 is best.
+
+*Source:* `4-2-mcdropout-minimol-ucb/4-2-4-the-ucb-weight-kappa/5-replay-pprop/replay_pprop_table.py`
+and the CSV beside it, over `finetune_minimol/outputs/kappa_replay_pprop/kappa{0,2}/seed{0,1}/
+round*/metrics.json`; `src/kappa_replay.py --score-scale pprop`, jobs 12119639 and 12119971 (the
+second resumed the first).
 
 ### The discarded `y`-scale K ladder (section 5.6)
 
