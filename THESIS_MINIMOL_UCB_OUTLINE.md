@@ -538,43 +538,20 @@ distribution and not where the threshold was put.
 ### 5.6 An earlier ladder on the `y` scale, and why it was discarded
 
 The ladder was first run with the UCB formed on `y`, each pass mapped through `g` before taking the
-mean and σ: sixteen arms, κ {0, 5, 10, 50} × K {30, 100, 300, 1000}. This was a mistake. K had a
-strong effect and κ almost none, because on `y` σ is nearly proportional to the mean, so κ rescaled
-the score and the per-κ β recalibration undid it. The arms say nothing about κ and are in the
-appendix (Tables A.9–A.11, Figures A.5–A.12).
+mean and SD: sixteen arms, κ {0, 5, 10, 50} × K {30, 100, 300, 1000}. K had a strong effect and
+κ almost none. Those arms are in the appendix (Tables A.9-A.11, Figures A.5-A.12).
 
-**Table 5.5 — the mean–SD relationship on both scales, same passes.** On the 83,811-molecule prior
-set, from `prior/prior_samples_T100.npy` and the same passes inverted through `g`; the last two rows
-repeat the analysis on the labelled screen, as a mean of two seeds. R² here is the share of the
-between-molecule differences in log σ that the mean predicts, so what it leaves is what κ has to
-work with — and that share rises substantially on pProp.
+The score was rebuilt to take both moments on pProp for the plain reason that pProp is what the
+network predicts. `g` is a fixed, non-monotone map into hit-rate units; taking the moments after it
+mixes the map's curvature into the SD, so the uncertainty stops describing the quantity the model
+was trained to estimate. The native scale is the informative one, and nothing stronger than that is
+claimed.
 
-| | y scale | pProp scale |
-|---|---|---|
-| corr(mean, SD) | 0.942 | 0.814 |
-| R² of log SD on log mean | **0.977** | 0.524 |
-| SD/mean, median | 0.402 | 0.136 |
-| screen, all: R² of log SD on log mean | 0.969 | 0.743 |
-| screen, true pProp ≥ 3.5: R² of log SD on log mean | 0.542 | 0.071 |
-
-*Takeaway:* `g` is steeply convex where the data sits, so `mean + κ·SD` becomes a monotone rescaling
-that the per-κ β recalibration absorbs exactly.
-
-*Source:* `MINIMOL_UCB_KLADDER_PLAN.md` §7.1; screen rows from
-`4-2-mcdropout-minimol-ucb/6_2_why_kappa_could_not_matter/sd_vs_mean_screen.py` and the CSV beside
-it.
-
-**Figure 5.11 — SD against mean, on `y` and on pProp.** Log–log hexbin of SD against mean, with the
-fitted line of log SD on log mean and its R², plus corr(mean, SD) and the median SD/mean — the
-*same* 100 passes over the same 83,811 molecules on each panel. Median SD/mean falls sharply between
-them, so the uncertainty term stops being a near-fixed surcharge on the prediction.
-
-*Takeaway:* The `y` panel is a line and the pProp panel is a cloud, so the figure *is* the argument
-of Table 5.5.
-
-*Source:*
-`4-2-mcdropout-minimol-ucb/6_2_why_kappa_could_not_matter/sd_vs_mean_both_scales.png`, drawn by
-`plot_sd_vs_mean.py` over both prior pass files.
+In particular the scale is *not* offered as the reason κ was inert. κ = 2 changed nothing on
+the pProp ladder either (section 5.5, and the conclusion below), and on the 83,811-molecule prior
+set the two scales reorder a top-1000 selection almost identically at that weight: 91.9% overlap
+with the κ = 0 picks on `y` against 90.1% on pProp. The inertness of κ is a result about
+κ, not about the scale.
 
 The rebuilt score takes both moments on pProp and maps through `g` once,
 `a = g(mean_t[pProp_t] + κ·SD_t[pProp_t])`, in place of
@@ -1000,6 +977,24 @@ rates and acceptance rule out mode collapse.
 `pool_max_sim_violin.png`, `pool_median_sim_violin.png`. Drawn by the eight scripts in
 `thesis/ch5-single-fidelity-active-learning/5-1-beta-calibration-k-ladder/minimol-y/` with
 `MINIMOL_FIG_OUT` set; see that folder's `README.md`.
+
+**Table A.13 and Figure A.13 — the mean–SD relationship on both scales.** Log–log hexbin of SD
+against mean over the same 100 passes on the same 83,811 prior molecules, one panel per scale, with
+corr(mean, SD), the R² of log SD on log mean and the median SD/mean. Recorded because the two scales
+look very different here (R² 0.977 on `y` against 0.524 on pProp) while behaving almost identically
+in selection, which is worth knowing before the R² gap is read as a difference in information: most
+of it is dynamic range, since `y`'s mean spans orders of magnitude. Conditioned on the mean, the
+SD's relative spread is in fact slightly *larger* on `y` (IQR/median 0.150 against 0.136), and the
+dispersion of SD/mean, which is what reorders `mean + κ*SD`, is near-identical (0.338 against
+0.363).
+
+*Takeaway:* A striking difference in the marginal relationship that does not become a difference in
+the ranking.
+
+*Source:* `thesis/ch4-surrogate-model/4-2-mcdropout-minimol-ucb/4-2-4-the-ucb-weight-κ/
+1-why-both-moments-on-pprop/` — `sd_vs_mean_both_scales.png` by `plot_sd_vs_mean.py`,
+`spread_and_reordering.png` by `plot_spread_and_reordering.py`, screen rows in
+`sd_vs_mean_screen.csv`.
 
 **Table A.10 — a note the figures make visible: κ = 0 at K = 1000.** Validity and attempts to fill
 the pool for that arm against κ 5/10/50 at the same K, flagged before it is read as a κ effect. A
