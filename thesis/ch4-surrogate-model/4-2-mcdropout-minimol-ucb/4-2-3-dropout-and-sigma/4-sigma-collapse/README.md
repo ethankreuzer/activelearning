@@ -1,37 +1,51 @@
-# 9.3 — sanity check: does the MC spread fall when labels arrive?
+# 4.2.3.1 — does the MC spread respond to new labels, and where?
 
-Table 9.3 of `activelearning/THESIS_MINIMOL_UCB_OUTLINE.md` comes from `label_sanity_check.py`,
-which writes `label_sanity_check.csv`:
+## The live design: the dose ladder
 
-```bash
-/home/mila/k/kreuzere/finetune_minimol/.venv/bin/python label_sanity_check.py
-```
-
-## Superseded: the matched-control analysis
-
-The notes below describe `sigma_collapse.py`, which no longer supplies a table in the outline: its
-control is not identified at low κ.
+`plot_dose_ladder.py` draws the figure, from `finetune_minimol/outputs/label_dose/`
+(`src/label_dose_ladder.py`, `scripts/label_dose_ladder.sbatch`):
 
 ```bash
-/home/mila/k/kreuzere/finetune_minimol/.venv/bin/python sigma_collapse.py
+/home/mila/k/kreuzere/activelearning/.venv/bin/python plot_dose_ladder.py
 ```
 
-Reads the 2026-12-01 three-round κ replay
-(`finetune_minimol/outputs/kappa_replay/kappa{0,5,10,20,50}/seed{0,1}/round{1,2,3}/`), which
-refit the surrogate from scratch each round and saved all T = 100 screen passes, so
-`round r picks → refit → round r+1 passes` is on disk. Writes `sigma_collapse.csv`.
+24 refits = **4 doses** (500 / 1,500 / 5,000 / 15,000) x **2 placements** x **3 surrogate seeds**.
 
-**The matched control is load-bearing.** σ rises with the predicted mean and the picks are the
-high-mean tail, so comparing their before/after ratio against *all* unpicked molecules mixes
-"labels arrived" with "high prediction". `ratio_rest` is that naive control and it inverts the
-r2 → r3 conclusion: it reads 0.95–0.99 against a picked ratio of 0.94–1.02, i.e. no effect,
-while matching on the round-r mean in 50 quantile bins shows the control *rising* to 1.07–1.29
-and so an excess collapse of 0.78–0.90. Read `excess_matched`, not `excess`.
+Both placements label a fixed 30,000-molecule pool, so the dose varies the amount of label while
+the labelled region is held constant, and the doses are nested (raising the dose adds labels to
+the smaller dose's set rather than redrawing):
 
-Columns: `ratio_picked` = σ after / σ before on this round's picks; `ratio_rest` = the same on
-never-picked rows (naive, kept only to show why it misleads); `ratio_rest_matched` = the same on
-never-picked rows matched to the picks on the round-r predicted mean; `excess*` = picked ratio
-over control ratio, so below 1 means σ fell further where labels arrived.
+* `tail` — the 30,000 highest predicted means, mean predicted pProp **4.29**
+* `uniform` — 30,000 drawn at random from the screen, mean predicted pProp **2.08**, the
+  screen's own mean
 
-Every row in the refit's training set is excluded from the control, while only the current
-round's picks set the matching weights — those are different sets from round 2 onward.
+**The two placements are the point.** If sigma is model uncertainty it should fall around
+whichever pool was labelled, so the two arms should fall in different *places*. If both fall in
+the same place, sigma is tracking the prediction rather than where the data arrived.
+
+Each run also withholds a matched set the same size as its labelled set, drawn from the same
+pool by the same coin, so the labelled-minus-withheld contrast is available at every dose as a
+memorisation check at no extra cost. The no-new-labels control is the other seeds' base models:
+the same data and recipe under a different training seed.
+
+## Superseded
+
+### `label_sanity_check.py` — one dose, one region
+
+5,000 labels from the top-10k acquisition region, one refit, two seeds. It established that the
+fall is real (19.4% and 26.9% against -1.4% and 1.3% for a differently-seeded refit on the same
+data), and that the labelled and withheld halves fall identically, so the surrogate is not
+merely memorising the rows it trained on (`holdout_refit.py`'s randomised contrast: +0.31% and
+-0.22%, both intervals covering zero).
+
+What it could not do is separate **"labels arrived nearby"** from **"this is the top of the
+predicted range"**, because every pick came from that top. Sigma tracks the predicted mean at
+rho ~ 0.80, so that confound is not a technicality. The dose ladder adds the uniform arm to
+break it, and the ladder to turn one point into a response curve.
+
+### `sigma_collapse.py` — the matched-control analysis
+
+Its control is not identified at low kappa: a pick is a deterministic function of
+`mean + kappa*sigma`, so no control group shares the picks' (mean, sigma) while differing in
+whether its labels arrived. `cross_arm_did.py` is the difference-in-differences variant, and
+parallel trends fails there. Both are kept as the record of why randomisation was needed.
