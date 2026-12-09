@@ -4,9 +4,11 @@ Both panels condition on the predicted mean, by splitting the 230,887-molecule V
 into 50 equal-count groups of it; sigma correlates with the mean at rho ~ 0.80, so an
 unconditional reading would mostly restate the prediction.
 
-(a) Within each group, molecules are split into fifths by sigma and each fifth pooled across the
-    50 groups: RMSE and mean sigma per fifth. Error rises with sigma, and sigma stays several
-    times below the error, so it orders molecules but is not an error bar.
+(a) Within each group, molecules are split into thirds by sigma and each third pooled across the
+    50 groups: RMSE and mean sigma per band. Error rises with sigma, and sigma stays several
+    times below the error, so it orders molecules but is not an error bar. Thirds rather than
+    fifths, and named rather than numbered, so that this axis cannot be misread as panel (b)'s
+    pProp axis, which spans the same digits.
 (b) The Spearman correlation between sigma and |error| inside each group, against the group's
     mean prediction. It is near zero in the highest groups, which is the end acquisition draws
     from.
@@ -36,7 +38,8 @@ import make_chapter_figures as old  # noqa: E402  (theme and label helper only)
 
 plt = old.plt
 C_ERR, C_SD, RULE = "#0072B2", "#E69F00", "#666666"
-N_GROUPS, N_FIFTHS, SEEDS = 50, 5, ("seed0", "seed1")
+N_GROUPS, N_BANDS, SEEDS = 50, 3, ("seed0", "seed1")
+BAND_LABELS = ("most\ncertain", "middle", "least\ncertain")
 
 
 def quantile_groups(v, n):
@@ -48,21 +51,21 @@ def per_seed(seed):
     err = np.abs(truth - mu)
     big = err > np.quantile(err, 0.9)
     g = quantile_groups(mu, N_GROUPS)
-    fifth = np.zeros(len(mu), dtype=int)
+    band = np.zeros(len(mu), dtype=int)
     rows = []
     for k in range(N_GROUPS):
         i = np.where(g == k)[0]
-        fifth[i] = quantile_groups(sd[i], N_FIFTHS)
+        band[i] = quantile_groups(sd[i], N_BANDS)
         rows.append((mu[i].mean(), spearmanr(sd[i], err[i])[0]))
-    by_fifth = np.array([[np.sqrt(np.mean(err[fifth == j] ** 2)), sd[fifth == j].mean(),
-                          100 * big[fifth == j].mean()] for j in range(N_FIFTHS)])
-    return by_fifth, np.array(rows)
+    by_band = np.array([[np.sqrt(np.mean(err[band == j] ** 2)), sd[band == j].mean(),
+                         100 * big[band == j].mean()] for j in range(N_BANDS)])
+    return by_band, np.array(rows)
 
 
-fifths = np.stack([per_seed(s)[0] for s in SEEDS])        # [seed, fifth, (rmse, sd, big%)]
+bands = np.stack([per_seed(s)[0] for s in SEEDS])         # [seed, band, (rmse, sd, big%)]
 curves = np.stack([per_seed(s)[1] for s in SEEDS])        # [seed, group, (mean pred, rho)]
-mean_fifth, mean_curve = fifths.mean(0), curves.mean(0)
-x = np.arange(1, N_FIFTHS + 1)
+mean_band, mean_curve = bands.mean(0), curves.mean(0)
+x = np.arange(N_BANDS)
 
 with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "xtick.labelsize": 8.5,
                      "ytick.labelsize": 8.5, "legend.fontsize": 8.5, "axes.linewidth": 0.8,
@@ -73,10 +76,10 @@ with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, 
                                   (0.2, 1, C_SD, "MC standard deviation")):
         # Bars are the two-seed mean. The seeds are not drawn: they differ by at most 0.005
         # (RMSE) and 0.001 (mean SD), which is far below the bar edge. The caption says so.
-        a.bar(x + off, mean_fifth[:, j], 0.4, color=colour, label=label, zorder=2)
+        a.bar(x + off, mean_band[:, j], 0.4, color=colour, label=label, zorder=2)
     a.set_ylim(0, 0.95)
-    a.set_xticks(x, ["1\nlowest", "2", "3", "4", "5\nhighest"])
-    old.lab(a, "SD fifth, at matched prediction", "pProp units", "(a) What SD is worth")
+    a.set_xticks(x, BAND_LABELS)
+    old.lab(a, "SD band, at matched prediction", "pProp units", "(a) What SD is worth")
     a.legend(frameon=False, loc="upper left")
 
     for s in range(len(SEEDS)):
@@ -94,11 +97,11 @@ with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, 
 plt.close(fig)
 print("wrote sigma_worth.png")
 
-print("max seed gap per fifth: " + ", ".join(
-    f"{n} {np.abs(fifths[0, :, j] - fifths[1, :, j]).max():.4f}"
+print("max seed gap per band: " + ", ".join(
+    f"{n} {np.abs(bands[0, :, j] - bands[1, :, j]).max():.4f}"
     for j, n in enumerate(("RMSE", "mean SD", "big-miss %"))))
 for j, name in enumerate(("RMSE", "mean SD", "big-miss %")):
-    print(f"{name} by fifth: " + ", ".join(f"{v:.3f}" for v in mean_fifth[:, j]))
+    print(f"{name} by band: " + ", ".join(f"{v:.3f}" for v in mean_band[:, j]))
 above = mean_curve[mean_curve[:, 0] >= 3.5]
 print(f"groups with mean prediction >= 3.5: {len(above)} of {N_GROUPS}, mean rho {above[:, 1].mean():.3f}")
 top = mean_curve[mean_curve[:, 0] >= np.quantile(mean_curve[:, 0], 0.9)]
