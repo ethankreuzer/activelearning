@@ -306,12 +306,15 @@ initial surrogate, though some do after retraining (at most 151 in rounds 2–3 
 **Table 4.1 — does κ change the reward ranking on pProp?** The labelled screen ranked by the capped
 score, with overlap against the κ = 0 top N and the average σ of the picks, as a mean of two seeds.
 
-| κ | 0 | 1 | 2 | 3 | 4 | 5 | 10 | 20 | 50 |
-|---|---|---|---|---|---|---|---|---|---|
-| overlap, top 10k | 100% | 98.5% | 96.9% | 95.1% | 93.0% | 90.8% | 54.7% | 10.7% | 6.0% |
-| overlap, top 25k | 100% | 97.8% | 95.4% | 92.8% | 90.3% | 87.7% | 77.3% | 26.8% | 15.0% |
-| average σ of top 10k | 0.227 | 0.228 | 0.230 | 0.232 | 0.234 | 0.237 | 0.254 | 0.231 | 0.200 |
-| screen molecules with mean + κ·σ > 6.32 (of 230,887) | 0 | 0 | 0 | 147 | 1,185 | 3,510 | 18,282 | 93,058 | 166,968 |
+Six of the nine computed weights are shown: greedy, the chosen κ = 2, the screen optimum at 3 and
+4, and two in the degenerate regime. The CSV beside the script holds κ 1, 5 and 50 as well.
+
+| κ | 0 | 2 | 3 | 4 | 10 | 20 |
+|---|---|---|---|---|---|---|
+| overlap, top 10k | 100% | 96.9% | 95.1% | 93.0% | 54.7% | 10.7% |
+| overlap, top 25k | 100% | 95.4% | 92.8% | 90.3% | 77.3% | 26.8% |
+| average σ of top 10k | 0.227 | 0.230 | 0.232 | 0.234 | 0.254 | 0.231 |
+| screen molecules with mean + κ·σ > 6.32 (of 230,887) | 0 | 0 | 147 | 1,185 | 18,282 | 93,058 |
 
 *Takeaway:* Small κ shifts the ranking slightly towards higher σ. At very large κ more molecules tie
 at the cap than there are places, so the picks among them are effectively random.
