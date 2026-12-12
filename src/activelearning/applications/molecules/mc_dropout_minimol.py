@@ -54,7 +54,7 @@ from activelearning.applications.molecules.minimol_encoder import (
 from activelearning.surrogate.surrogate import Surrogate
 from activelearning.utils.types import Candidate, Observation
 
-__all__ = ["MCDropoutMiniMolSurrogate", "pprop_to_y_table"]
+__all__ = ["DeterministicMiniMolSurrogate", "MCDropoutMiniMolSurrogate", "pprop_to_y_table"]
 
 _logger = logging.getLogger(__name__)
 
@@ -112,6 +112,9 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         by the round number, as in the sampler's log paths.
     """
 
+    #: Fewest passes allowed: a spread needs two.
+    _min_passes = 2
+
     def __init__(
         self,
         *,
@@ -132,9 +135,9 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         if copies < 1 or batch_size < 1:
             raise ValueError("copies and batch_size must be at least 1.")
         for name, passes in (("train_passes", train_passes), ("pool_passes", pool_passes)):
-            if passes < 2 or passes % copies:
+            if passes < self._min_passes or passes % copies:
                 raise ValueError(
-                    f"{name} must be at least 2 and a multiple of copies={copies}; "
+                    f"{name} must be at least {self._min_passes} and a multiple of copies={copies}; "
                     f"got {passes}."
                 )
         if noise_std is not None and not (math.isfinite(noise_std) and noise_std >= 0):
@@ -353,7 +356,7 @@ class MCDropoutMiniMolSurrogate(Surrogate):
             if len(smiles) > _FEATURIZE_CHUNK:
                 done = lo + len(graphs)
                 _logger.info(
-                    "MC-dropout scoring: %d/%d molecules, %d passes, %.0f molecules/s.",
+                    "MiniMol scoring: %d/%d molecules, %d passes, %.0f molecules/s.",
                     done, len(smiles), passes, done / (time.perf_counter() - started),
                 )
         return out
@@ -456,7 +459,7 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         self._pool_cache.clear()
         self._enable_dropout()
         _logger.info(
-            "MC-dropout MiniMol restored from %s (sha256 %s): trunk dropout %s on %d "
+            "MiniMol restored from %s (sha256 %s): trunk dropout %s on %d "
             "module(s), head dropout %s, %d dropout module(s) live.",
             self.state_path,
             self.checkpoint_sha256[:12],
@@ -475,6 +478,37 @@ class MCDropoutMiniMolSurrogate(Surrogate):
         for module in live:
             module.train()
         self.live_dropout_modules = len(live)
+
+
+class DeterministicMiniMolSurrogate(MCDropoutMiniMolSurrogate):
+    """Restored MiniMol regressor scored with one forward pass, dropout off.
+
+    The same checkpoint, featurization, pProp-to-``y`` mapping and saved files as the parent,
+    with a single pass in place of many: every sample array is ``[1, N]``, the latent standard
+    deviation is exactly ``0`` and scoring a molecule twice gives the same number up to
+    floating-point error. Reading the training reward and the pool from the same method keeps
+    the two consistent.
+
+    Parameters are those of :class:`MCDropoutMiniMolSurrogate` without the pass counts.
+    """
+
+    _min_passes = 1
+
+    def __init__(self, *, batch_size: int = 512, **kwargs: Any) -> None:
+        fixed = {"train_passes", "pool_passes", "copies"} & kwargs.keys()
+        if fixed:
+            raise TypeError(f"A deterministic surrogate has no {', '.join(sorted(fixed))}.")
+        super().__init__(
+            train_passes=1, pool_passes=1, copies=1, batch_size=batch_size, **kwargs
+        )
+
+    def _enable_dropout(self) -> None:
+        """Evaluation mode throughout: no dropout module stays stochastic."""
+        self._model.eval()
+        live = sum(m.training for m in self._model.modules() if isinstance(m, nn.Dropout))
+        if live:
+            raise RuntimeError(f"{live} dropout module(s) are still in training mode.")
+        self.live_dropout_modules = 0
 
 
 @contextlib.contextmanager

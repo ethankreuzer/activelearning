@@ -122,6 +122,37 @@ class MCDropoutMiniMolSurrogateConfig(BaseModel):
         return MCDropoutMiniMolSurrogate(**self.model_dump(exclude={"type"}))
 
 
+class DeterministicMiniMolSurrogateConfig(BaseModel):
+    """Configuration for the restored MiniMol surrogate scored in one pass, dropout off.
+
+    See
+    :class:`~activelearning.applications.molecules.mc_dropout_minimol.DeterministicMiniMolSurrogate`.
+    As with the MC-dropout version, ``state_path`` limits a run to one round.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["DeterministicMiniMolSurrogate"] = "DeterministicMiniMolSurrogate"
+    state_path: Path
+    package_path: Path
+    hitrate_params: Path
+    score_pprop_table: Path
+    hitrate_target: str = "ampc"
+    pki_threshold: float = 6.5
+    batch_size: int = Field(default=512, ge=1)
+    noise_std: float | None = Field(default=None, ge=0.0)
+    pool_samples_path: str | None = None
+    pprop_samples_path: str | None = None
+
+    def build(self) -> Surrogate:
+        """Build the surrogate; the checkpoint is loaded on first use."""
+        from activelearning.applications.molecules.mc_dropout_minimol import (
+            DeterministicMiniMolSurrogate,
+        )
+
+        return DeterministicMiniMolSurrogate(**self.model_dump(exclude={"type"}))
+
+
 class BoTorchGPSurrogateConfig(BaseModel):
     """Configuration for the numeric-input BoTorch Gaussian process surrogate.
 
@@ -614,6 +645,7 @@ SurrogateConfig = Annotated[
     Union[
         DummyMeanSurrogateConfig,
         MCDropoutMiniMolSurrogateConfig,
+        DeterministicMiniMolSurrogateConfig,
         BoTorchGPSurrogateConfig,
         FixedFeatureGPSurrogateConfig,
         SubsetFixedFeatureGPSurrogateConfig,

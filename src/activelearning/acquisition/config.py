@@ -16,7 +16,7 @@ from activelearning.acquisition.botorch.candidate_set import (
     TrainDataCandidateSetSpec,
 )
 from activelearning.acquisition.dummy_acquisition import DummyAcquisition
-from activelearning.acquisition.mc_pprop_ucb import MCDropoutPPropUCB
+from activelearning.acquisition.mc_pprop_ucb import MCDropoutPPropUCB, PPropMean
 from activelearning.acquisition.mc_ucb import MCDropoutUCB
 from activelearning.acquisition.botorch.botorch_analytic import (
     ExpectedImprovement,
@@ -106,6 +106,17 @@ class MCDropoutPPropUCBConfig(BaseModel):
 
     def build(self) -> Acquisition:
         return MCDropoutPPropUCB(kappa=self.kappa)
+
+
+class PPropMeanConfig(BaseModel):
+    """``g(mean)`` with the mean taken on the pProp scale: greedy, no uncertainty term."""
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["PPropMean"] = "PPropMean"
+
+    def build(self) -> Acquisition:
+        return PPropMean()
 
 
 class _BoTorchAcquisitionConfig(BaseModel):
@@ -310,6 +321,7 @@ AcquisitionConfig = Annotated[
         DummyAcquisitionConfig,
         MCDropoutUCBConfig,
         MCDropoutPPropUCBConfig,
+        PPropMeanConfig,
         UpperConfidenceBoundConfig,
         ExpectedImprovementConfig,
         LogExpectedImprovementConfig,

@@ -35,7 +35,7 @@ from activelearning.acquisition.acquisition import Acquisition, log_of_scores
 from activelearning.surrogate.surrogate import Surrogate
 from activelearning.utils.types import Candidate, Observation
 
-__all__ = ["MCDropoutPPropUCB"]
+__all__ = ["MCDropoutPPropUCB", "PPropMean"]
 
 _CostWeighting = Callable[[list[float], list[Candidate]], list[float]]
 
@@ -139,3 +139,16 @@ class MCDropoutPPropUCB(Acquisition):
         values = self._attached().to_y_double(np.where(rejected, 0.0, ucb))
         values = np.where(rejected, 0.0, values)
         return values.tolist()
+
+
+class PPropMean(MCDropoutPPropUCB):
+    """``g(min(mean_pProp, peak))``: the greedy score, with no uncertainty term.
+
+    The ``kappa = 0`` case under its own name and column, for a surrogate that makes one
+    deterministic prediction per molecule. Exploration then comes from the sampler alone.
+    """
+
+    log_score_column: ClassVar[str] = "score_pprop_mean_log"
+
+    def __init__(self) -> None:
+        super().__init__(kappa=0.0)
