@@ -30,6 +30,7 @@ from torch import Tensor, nn
 from activelearning.sampler.s3gfn._optional import require_transformers
 from activelearning.sampler.s3gfn.fidelity import FidelityActionHead
 from activelearning.sampler.s3gfn.losses import (
+    block_tokens,
     implied_log_z,
     negative_replay_contrastive_loss,
     relative_trajectory_balance_diagnostics,
@@ -89,6 +90,7 @@ class S3GFNModel(nn.Module):
         initial_log_z: float = 0.0,
         fidelity_head: FidelityActionHead | None = None,
         loss: TrajectoryLoss = "rtb",
+        block_fragment_separator: bool = False,
     ) -> None:
         """Create an S3-GFN model from a policy, prior, and tokenizer.
 
@@ -111,12 +113,17 @@ class S3GFNModel(nn.Module):
             ``"vargrad"`` eliminates it by taking the batch's own optimum,
             which removes the sensitivity to ``initial_log_z`` at the cost of
             a signal that is purely within-batch.
+        block_fragment_separator : bool, optional
+            Give every token containing ``"."`` zero probability, when sampling
+            and in the policy and prior likelihoods, so that only
+            single-fragment SMILES can be written.
 
         Raises
         ------
         ValueError
-            If ``initial_log_z`` is non-finite, ``loss`` is unknown, or the
-            tokenizer lacks a pad or EOS token id.
+            If ``initial_log_z`` is non-finite, ``loss`` is unknown, the
+            tokenizer lacks a pad or EOS token id, or the separator is to be
+            blocked and the vocabulary has none.
         """
         super().__init__()
         if not math.isfinite(initial_log_z):
@@ -147,6 +154,17 @@ class S3GFNModel(nn.Module):
                 )
         self.pad_token_id = int(tokenizer.pad_token_id)
         self.eos_token_id = int(tokenizer.eos_token_id)
+        self.blocked_token_ids: tuple[int, ...] = ()
+        if block_fragment_separator:
+            self.blocked_token_ids = tuple(
+                sorted(
+                    int(index)
+                    for token, index in tokenizer.get_vocab().items()
+                    if "." in token
+                )
+            )
+            if not self.blocked_token_ids:
+                raise ValueError("The S3-GFN tokenizer has no '.' token to block.")
         self.log_z = nn.Parameter(torch.tensor(float(initial_log_z)))
         self.loss = loss
         self._last_auxiliary_loss: Tensor | None = None
@@ -415,7 +433,7 @@ class S3GFNModel(nn.Module):
         temperature : float
             Sampling temperature.
         """
-        return {
+        arguments = {
             "do_sample": True,
             "max_length": max_length,
             "num_return_sequences": count,
@@ -423,6 +441,9 @@ class S3GFNModel(nn.Module):
             "pad_token_id": self.pad_token_id,
             "eos_token_id": self.eos_token_id,
         }
+        if self.blocked_token_ids:
+            arguments["suppress_tokens"] = list(self.blocked_token_ids)
+        return arguments
 
     @torch.no_grad()
     def generate(
@@ -537,6 +558,7 @@ class S3GFNModel(nn.Module):
             causal_lm=self._compiled_policy_forward or self.policy,
             input_ids=input_ids.to(self.device),
             pad_token_id=self.pad_token_id,
+            blocked_token_ids=self.blocked_token_ids,
         )
 
     def prior_sequence_log_probabilities(self, input_ids: Tensor) -> Tensor:
@@ -571,6 +593,7 @@ class S3GFNModel(nn.Module):
                 causal_lm=self.prior,
                 input_ids=input_ids.to(self.device),
                 pad_token_id=self.pad_token_id,
+                blocked_token_ids=self.blocked_token_ids,
             ).detach()
 
     def policy_trajectory_log_probabilities(
@@ -1042,7 +1065,7 @@ class S3GFNModel(nn.Module):
         # available; causal masking makes positions 0..L-2 independent of the last
         # token, so slicing here matches ``sequence_log_probabilities``.
         sequence_log_probabilities_ = sequence_log_probabilities_from_logits(
-            outputs.logits[:, :-1],
+            block_tokens(outputs.logits[:, :-1], self.blocked_token_ids),
             labels=labels,
             pad_token_id=self.pad_token_id,
         )
@@ -1141,7 +1164,9 @@ class S3GFNModel(nn.Module):
         compile_function = getattr(torch, "compile", None)
         if compile_function is None:
             raise RuntimeError("torch.compile is required for prior compilation.")
-        scorer = _PriorSequenceScorer(self.prior, self.pad_token_id)
+        scorer = _PriorSequenceScorer(
+            self.prior, self.pad_token_id, self.blocked_token_ids
+        )
         if mode == "max-autotune":
             prior_parameter = next(self.prior.parameters(), None)
             options: dict[str, str | bool] = {
@@ -1187,10 +1212,16 @@ _ATTENTION_MASK_ERROR = (
 class _PriorSequenceScorer(nn.Module):
     """Compute detached sequence log probabilities under the frozen prior."""
 
-    def __init__(self, prior: nn.Module, pad_token_id: int) -> None:
+    def __init__(
+        self,
+        prior: nn.Module,
+        pad_token_id: int,
+        blocked_token_ids: Sequence[int] = (),
+    ) -> None:
         super().__init__()
         self.prior = prior
         self.pad_token_id = pad_token_id
+        self.blocked_token_ids = tuple(blocked_token_ids)
 
     def forward(self, input_ids: Tensor) -> Tensor:
         """Return one prior sequence log probability per input row."""
@@ -1202,7 +1233,7 @@ class _PriorSequenceScorer(nn.Module):
             attention_mask=attention_mask,
         )
         return sequence_log_probabilities_from_logits(
-            outputs.logits,
+            block_tokens(outputs.logits, self.blocked_token_ids),
             labels=labels,
             pad_token_id=self.pad_token_id,
         )

@@ -210,6 +210,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         max_generation_attempts: int | None = None,
         min_pool_size: int | None = None,
         desalt_largest_fragment: bool = False,
+        block_fragment_separator: bool = False,
         reject_sample_size: int = 2000,
         reject_log_path: str | None = None,
         pool_log_path: str | None = None,
@@ -383,6 +384,13 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             it actually sampled goes to the negative buffer so the contrastive
             loss can push the tail down. Off by default, which rejects every
             multi-fragment sample as before.
+        block_fragment_separator : bool, optional
+            Never sample a token containing ``"."``, and renormalize the policy
+            and the prior without it in the loss. A counter-ion tail costs the
+            policy almost nothing, because a stripped salt keeps its reward and
+            an unfinished one never reaches a loss, so a policy free to write
+            them gives tails to the molecules it should stop proposing. Off by
+            default.
         seed : int, optional
             Base seed. The active-learning round index is added to it before
             seeding Python, PyTorch, and CUDA generators.
@@ -509,6 +517,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         )
         self.min_pool_size = min_pool_size
         self.desalt_largest_fragment = desalt_largest_fragment
+        self.block_fragment_separator = block_fragment_separator
         self.reject_sample_size = reject_sample_size
         self.reject_log_path = reject_log_path
         self.pool_log_path = pool_log_path
@@ -757,6 +766,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             initial_log_z=self.initial_log_z,
             fidelity_head=copy.deepcopy(self._pretrained_model.fidelity_head),
             loss=self.loss,
+            block_fragment_separator=self.block_fragment_separator,
         ).to(self.device)
         if self.attention_mask_adapter:
             model.enable_attention_mask_adapter()

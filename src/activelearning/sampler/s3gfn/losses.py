@@ -5,11 +5,35 @@ from __future__ import annotations
 # Adapted from hyeonahkimm/s3gfn; see THIRD_PARTY_NOTICES.md.
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import torch
 import torch.nn.functional as functional
 from torch import Tensor
+
+
+def block_tokens(logits: Tensor, token_ids: Sequence[int]) -> Tensor:
+    """Give some tokens zero probability, so a softmax renormalizes over the others.
+
+    Parameters
+    ----------
+    logits : Tensor
+        Logits whose last dimension is the vocabulary.
+    token_ids : Sequence[int]
+        Vocabulary ids to block. Empty returns ``logits`` unchanged.
+
+    Returns
+    -------
+    Tensor
+        Logits with the blocked entries at the dtype's lowest finite value, which
+        keeps a sequence that contains a blocked token finite.
+    """
+    if not token_ids:
+        return logits
+    blocked = torch.zeros(logits.shape[-1], dtype=torch.bool, device=logits.device)
+    blocked[list(token_ids)] = True
+    return logits.masked_fill(blocked, torch.finfo(logits.dtype).min)
 
 
 def sequence_log_probabilities_from_logits(
@@ -63,6 +87,7 @@ def sequence_log_probabilities(
     causal_lm: Any,
     input_ids: Tensor,
     pad_token_id: int,
+    blocked_token_ids: Sequence[int] = (),
 ) -> Tensor:
     """Compute one autoregressive log probability per padded sequence.
 
@@ -78,6 +103,8 @@ def sequence_log_probabilities(
         Integer tensor with shape ``(batch, sequence_length)``.
     pad_token_id : int
         Token id excluded from the sequence sum.
+    blocked_token_ids : Sequence[int], optional
+        Token ids given zero probability; the others are renormalized.
 
     Returns
     -------
@@ -111,7 +138,7 @@ def sequence_log_probabilities(
         attention_mask=attention_mask,
     )
     return sequence_log_probabilities_from_logits(
-        outputs.logits,
+        block_tokens(outputs.logits, blocked_token_ids),
         labels=labels,
         pad_token_id=pad_token_id,
     )

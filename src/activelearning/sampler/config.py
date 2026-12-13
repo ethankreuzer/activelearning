@@ -429,6 +429,9 @@ class S3GFNSamplerConfig(BaseModel):
     Keep the largest fragment of a multi-fragment molecule and score that,
     instead of rejecting the sample. The salted trajectory goes to the negative
     buffer so the contrastive loss can push the tail down.
+    block_fragment_separator : bool, default=False
+    Give the ``"."`` token zero probability, when sampling and in the policy and
+    prior likelihoods, so that no salt or counter-ion tail can be written.
     reject_sample_size : int, default=2000
     Rejected generations retained per round as a reservoir sample. Counts are
     exact regardless; zero keeps counts only.
@@ -517,6 +520,7 @@ class S3GFNSamplerConfig(BaseModel):
     max_generation_attempts: int | None = Field(default=None, gt=0)
     min_pool_size: int | None = Field(default=None, gt=0)
     desalt_largest_fragment: bool = False
+    block_fragment_separator: bool = False
     reject_sample_size: int = Field(default=2000, ge=0)
     reject_log_path: str | None = None
     pool_log_path: str | None = None
@@ -649,6 +653,7 @@ class S3GFNSamplerConfig(BaseModel):
             max_generation_attempts=self.max_generation_attempts,
             min_pool_size=self.min_pool_size,
             desalt_largest_fragment=self.desalt_largest_fragment,
+            block_fragment_separator=self.block_fragment_separator,
             reject_sample_size=self.reject_sample_size,
             reject_log_path=self.reject_log_path,
             pool_log_path=self.pool_log_path,
