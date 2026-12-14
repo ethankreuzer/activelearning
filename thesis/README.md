@@ -20,7 +20,7 @@ their older `fig3_*` numbering and are unchanged, as are the
 | `ch4-surrogate-model/4-2-mcdropout-minimol-ucb/` | 4.2 MC-dropout MiniMol UCB surrogate |
 | `ch5-single-fidelity-active-learning/` | ch. 5 Single-Fidelity Active Learning |
 | `  5-1-beta-calibration-k-ladder/` | 5.1 Beta calibration: the K ladder |
-| `  5-2-s3gfn-tuning/` | 5.2 S3-GFN Tuning *(empty)* |
+| `  5-2-s3gfn-tuning/` | the salt shortcut, RTB against VarGrad, and log Z (`.tex` 5.3 and 5.4, "Calibrating the Generator") |
 | `  5-3-hit-results/` | 5.3 Hit results (`5-3-1-greedy-selection`, `5-3-2-diverse-sampling`) *(empty)* |
 | `  5-4-training-dynamics/` | 5.4 Analysis of training dynamics over rounds (`5-4-1-surrogate-model`, `5-4-2-s3gfn`) *(empty)* |
 | `archive/` | superseded figure sets and chapter drafts, kept for reference |

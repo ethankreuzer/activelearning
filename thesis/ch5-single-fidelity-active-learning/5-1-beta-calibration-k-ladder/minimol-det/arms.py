@@ -2,7 +2,7 @@
 
 Copied from ../minimol-pprop/arms.py, itself a copy of ../gp-arms/arms.py; three MiniMol models
 take the place of the three GP surrogates. The ladder is staged (MINIMOL_DET_KLADDER.md): smart47
-at K = 300, 500, 1000 with seeds 42 and 43, then decent53 and unique55 at the chosen K only. A
+at K = 300, 500, 750, 1000 with seeds 42 and 43, then decent53 and unique55 at the chosen K only. A
 model or K with nothing on disk is left out of every figure, so the same scripts serve each stage.
 An arm that hit the attempt cap has training and generation files but no pool.
 
@@ -36,7 +36,7 @@ EVAL_CSV = {s: PRIOR / m / "eval/gp_molformer_set.csv" for s, m in zip(ALL_SURR,
 
 ALL_SEEDS = [42, 43]
 #: Every rung that might be run; KS below keeps those on disk.
-ALL_KS = [30, 100, 200, 300, 500, 1000, 3000]
+ALL_KS = [30, 100, 200, 300, 500, 750, 1000, 3000]
 
 #: The log-score column the greedy pProp score writes.
 LOG_SCORE = "score_pprop_mean_log"
