@@ -13,8 +13,11 @@ of 1/nats, does not. The floor is a low percentile (5th by default) of the same
 distribution. Both depend on the surrogate, and the surrogate is refit every round,
 so they are re-derived each round from the same fixed sample rather than set once.
 
+The same scores estimate the normalizer RTB learns, ``log Z = log E_prior[R]``, which
+is where its ``log_z`` is started from (see ``log_z_offset``).
+
 This is the in-loop counterpart of ``scripts/k_ladder_params.py``; the math is
-identical.
+identical for beta and the floor.
 """
 
 from __future__ import annotations
@@ -53,6 +56,8 @@ class RewardScale:
         The K the beta was derived for.
     floor_percentile : float
         Which percentile ``floor`` is.
+    log_z : float
+        ``log E[R]`` over the prior sample, with the floor applied.
     """
 
     beta: float
@@ -63,6 +68,7 @@ class RewardScale:
     n: int
     k: float
     floor_percentile: float
+    log_z: float
 
 
 def percentile(sorted_values: Sequence[float], q: float) -> float:
@@ -151,8 +157,9 @@ def derive_reward_scale(
             f"({median:.6g}); the acquisition does not rank the prior sample "
             "(is the surrogate fitted and the acquisition updated?)."
         )
+    beta = math.log(k) / spread
     return RewardScale(
-        beta=math.log(k) / spread,
+        beta=beta,
         floor=floor,
         median=median,
         p99=p99,
@@ -160,7 +167,15 @@ def derive_reward_scale(
         n=len(values),
         k=float(k),
         floor_percentile=float(floor_percentile),
+        log_z=_log_mean_exp([beta * max(score, floor) for score in values]),
     )
+
+
+def _log_mean_exp(values: Sequence[float]) -> float:
+    """Return ``log(mean(exp(values)))`` without overflow or underflow."""
+    largest = max(values)
+    total = math.fsum(math.exp(value - largest) for value in values)
+    return largest + math.log(total / len(values))
 
 
 def log_scores_from_values(values: Sequence[float]) -> list[float]:
@@ -204,12 +219,19 @@ class RewardCalibrationSettings:
         Header of the SMILES column when ``prior_set_path`` is a CSV.
     floor_percentile : float
         Percentile of the rescored log scores used as the log-score floor.
+    log_z_offset : float
+        Added to the estimated ``log Z`` to give RTB's starting ``log_z``.
+        Negative by default because the two errors are not alike: RTB drops
+        generations that never end, so a ``log_z`` that is too high can be
+        satisfied by moving probability onto them, while one that is too low
+        cannot be satisfied and is learned back up. Unused under VarGrad.
     """
 
     k: float
     prior_set_path: str
     smiles_column: str = "SMILES"
     floor_percentile: float = 5.0
+    log_z_offset: float = -2.0
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.k) and self.k > 1.0):
@@ -218,6 +240,8 @@ class RewardCalibrationSettings:
             raise ValueError(
                 f"floor_percentile must be in [0, 50), got {self.floor_percentile!r}."
             )
+        if not math.isfinite(self.log_z_offset):
+            raise ValueError(f"log_z_offset must be finite, got {self.log_z_offset!r}.")
         if not self.prior_set_path:
             raise ValueError("prior_set_path must be set.")
 

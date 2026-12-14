@@ -104,6 +104,13 @@ def test_median_inside_the_underflowed_tail_is_an_error():
         derive_reward_scale(scores, k=10.0)
 
 
+def test_log_z_is_the_log_mean_reward_with_the_floor_applied():
+    scores = _ramp()
+    scale = derive_reward_scale(scores, k=1000.0)
+    rewards = [math.exp(scale.beta * max(score, scale.floor)) for score in scores]
+    assert scale.log_z == pytest.approx(math.log(sum(rewards) / len(rewards)))
+
+
 def test_log_scores_from_values():
     logs = log_scores_from_values([1.0, math.e, 0.0])
     assert logs[0] == 0.0 and logs[1] == pytest.approx(1.0) and logs[2] == -math.inf

@@ -709,6 +709,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             "round_index": self._round_index,
             "beta": self.beta,
             "log_score_floor": self.log_score_floor,
+            "initial_log_z": self.initial_log_z,
         }
 
     def set_resume_state(self, state: Mapping[str, Any]) -> None:
@@ -716,6 +717,8 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         self._round_index = int(state["round_index"])
         self.beta = state["beta"]
         self.log_score_floor = state["log_score_floor"]
+        # Absent from runs saved before log_z was calibrated.
+        self.initial_log_z = state.get("initial_log_z", self.initial_log_z)
 
     def get_resolved_settings(self) -> dict[str, Any]:
         """Return what the latest policy was built and trained with.
@@ -803,7 +806,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         acquisition: Any,
         cost_fn: Callable[[Sequence[Candidate]], list[float]] | None,
     ) -> RewardScale:
-        """Re-derive ``beta`` and ``log_score_floor`` for this round's surrogate.
+        """Re-derive ``beta``, ``log_score_floor`` and RTB's starting ``log_z``.
 
         Rescores the fixed prior sample with the acquisition this round's policy
         will be trained against. That has to be the same updated object: GIBBON
@@ -851,6 +854,9 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         previous = (self.beta, self.log_score_floor)
         self.beta = scale.beta
         self.log_score_floor = scale.floor
+        # VarGrad solves for log_z in every batch, so it has no starting value.
+        if self.loss == "rtb":
+            self.initial_log_z = scale.log_z + settings.log_z_offset
         # Scoring 84k molecules through GIBBON holds tens of GiB; hand it back
         # before the policy is built.
         if torch.cuda.is_available():
@@ -862,13 +868,15 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             "median": scale.median,
             "p99": scale.p99,
             "spread": scale.spread,
+            "log_z_estimate": scale.log_z,
+            **({"initial_log_z": self.initial_log_z} if self.loss == "rtb" else {}),
             "n": scale.n,
             "seconds": elapsed,
         }
         _logger.info(
             "S3-GFN reward calibrated for K=%g on %d prior molecule(s): "
             "beta=%.6g, log_score_floor=%.4g (median=%.4g, p99=%.4g, spread=%.4g "
-            "nats; was beta=%.6g, floor=%s); took %.1fs.",
+            "nats; was beta=%.6g, floor=%s); prior log_z=%.4g, %s; took %.1fs.",
             scale.k,
             scale.n,
             scale.beta,
@@ -878,6 +886,10 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             scale.spread,
             previous[0],
             "unset" if previous[1] is None else f"{previous[1]:.4g}",
+            scale.log_z,
+            f"starting at {self.initial_log_z:.4g}"
+            if self.loss == "rtb"
+            else "unused by vargrad",
             elapsed,
         )
         return scale

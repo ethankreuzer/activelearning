@@ -99,7 +99,11 @@ def calibrated(make_sampler, patch_molecule_dependencies, tmp_path):
         def train(**kwargs):
             log.append("train")
             seen.append(
-                {"beta": sampler.beta, "floor": sampler.log_score_floor}
+                {
+                    "beta": sampler.beta,
+                    "floor": sampler.log_score_floor,
+                    "log_z": sampler.initial_log_z,
+                }
             )
 
         sampler._new_round_model = new_model
@@ -190,6 +194,32 @@ def test_the_calibration_is_recorded_for_the_round(calibrated, tmp_path):
     assert metrics["sampler/s3gfn/reward/calibration/log_score_floor"] == pytest.approx(
         expected.floor
     )
+
+
+def test_rtb_starts_log_z_below_each_rounds_own_estimate(calibrated):
+    factory, _, seen = calibrated
+    sampler = factory(loss="rtb")
+
+    for width in (50.0, 60.0):
+        sampler.sample(acquisition=RampAcquisition(width=width))
+        expected = _expected(width).log_z
+        # Two below the estimate, not two below the previous round's start.
+        assert seen[-1]["log_z"] == pytest.approx(expected - 2.0)
+        recorded = sampler.round_metrics.reward_calibration
+        assert recorded["log_z_estimate"] == pytest.approx(expected)
+        assert recorded["initial_log_z"] == pytest.approx(expected - 2.0)
+
+    restored = factory(loss="rtb")
+    restored.set_resume_state(sampler.get_resume_state())
+    assert restored.initial_log_z == sampler.initial_log_z
+
+
+def test_vargrad_has_no_starting_log_z_to_calibrate(calibrated):
+    factory, _, seen = calibrated
+    sampler = factory(loss="vargrad", initial_log_z=0.5)
+    sampler.sample(acquisition=RampAcquisition())
+    assert seen[0]["log_z"] == 0.5
+    assert "initial_log_z" not in sampler.round_metrics.reward_calibration
 
 
 def test_prior_sample_is_read_once_and_rescored_every_round(calibrated, tmp_path):
@@ -348,6 +378,13 @@ def test_config_builds_settings_and_defaults_to_off():
 def test_config_rejects_a_hand_set_beta_or_floor_beside_k(field, value):
     with pytest.raises(ValueError, match=field):
         _config(**{field: value})
+
+
+def test_config_rejects_a_hand_set_log_z_only_where_it_would_be_derived():
+    with pytest.raises(ValueError, match="initial_log_z"):
+        _config(loss="rtb", initial_log_z=0.0)
+    assert _config(loss="vargrad", initial_log_z=0.0).initial_log_z == 0.0
+    assert _config().reward_calibration.build().log_z_offset == -2.0
 
 
 def test_config_rejects_the_exponential_transform():

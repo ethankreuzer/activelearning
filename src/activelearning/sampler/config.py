@@ -303,12 +303,16 @@ class RewardCalibrationConfig(BaseModel):
         SMILES column of a CSV ``prior_set_path``.
     floor_percentile : float, default=5.0
         Percentile of the rescored log scores used as the log-score floor.
+    log_z_offset : float, default=-2.0
+        Under ``loss: rtb``, each round starts ``log_z`` at this much above the
+        prior sample's ``log E[R]``; negative starts below it, the safe side.
     """
 
     k: float = Field(gt=1.0, allow_inf_nan=False)
     prior_set_path: str = Field(min_length=1)
     smiles_column: str = Field(default="SMILES", min_length=1)
     floor_percentile: float = Field(default=5.0, ge=0.0, lt=50.0)
+    log_z_offset: FiniteFloat = -2.0
 
     def build(self) -> RewardCalibrationSettings:
         return RewardCalibrationSettings(
@@ -316,6 +320,7 @@ class RewardCalibrationConfig(BaseModel):
             prior_set_path=self.prior_set_path,
             smiles_column=self.smiles_column,
             floor_percentile=self.floor_percentile,
+            log_z_offset=self.log_z_offset,
         )
 
 
@@ -403,7 +408,8 @@ class S3GFNSamplerConfig(BaseModel):
     Derive ``beta`` and ``log_score_floor`` afresh every round from a constant K
     and a fixed prior sample (see :class:`RewardCalibrationConfig`). Requires
     ``reward_transform: power`` and one fidelity, and **replaces** ``beta`` and
-    ``log_score_floor``: setting either as well is an error, so a stale
+    ``log_score_floor``, and ``initial_log_z`` too under ``loss: rtb``: setting
+    any of them as well is an error, so a stale
     hand-set value cannot sit beside the derived one. The ``beta`` shown in the
     validated config is then the unused schema default.
     aux_coefficient : float, default=1e-4
@@ -584,7 +590,10 @@ class S3GFNSamplerConfig(BaseModel):
                 "so it needs sampler.reward_transform: power; got "
                 f"{self.reward_transform!r}."
             )
-        fixed = sorted({"beta", "log_score_floor"} & self.model_fields_set)
+        derived = {"beta", "log_score_floor"}
+        if self.loss == "rtb":
+            derived.add("initial_log_z")
+        fixed = sorted(derived & self.model_fields_set)
         if fixed:
             raise ValueError(
                 f"sampler.{' and sampler.'.join(fixed)} cannot be set together "
