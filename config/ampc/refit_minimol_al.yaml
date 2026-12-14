@@ -1,9 +1,9 @@
 # Multi-round active learning with the MiniMol surrogate, retrained from scratch every round.
 #
 # A round: refit MiniMol on the 300,000 base molecules plus everything docked so far, rederive beta,
-# the floor and the starting log_z from K on the prior set, train a fresh S3-GFN policy on the greedy score, generate
-# 200,000 molecules, dock the best ones not docked before. jobs/refit_minimol_al_nibi.sh sets
-# run_name, model, K and the size of the run.
+# the floor and the starting log_z from K on the prior set, train a fresh S3-GFN policy on the greedy
+# score, generate 200,000 molecules, dock a diverse set of the best ones not docked before plus a
+# sample of weaker ones. jobs/refit_minimol_al_nibi.sh sets run_name, model, K and the size of the run.
 #
 # Needs data/minimol_refit/ (base data and the three starting checkpoints) and
 # cache/ampc/exact_dkl_top_n/gp_molformer_set.smiles.txt (the prior set); neither is in git.
@@ -90,7 +90,14 @@ pool_filter:
   sa_threshold: ${sampler.sa_threshold}
 
 selector:
-  type: CostAwareSelector
+  # 70% of the docks go down the ranking, skipping near-copies of a molecule already picked; 30% are
+  # drawn at random, equally, from bands of predicted pProp below the lowest of those picks. The
+  # round's scored_samples.csv says which part chose each molecule (selection_part).
+  type: DiverseStratifiedSelector
+  diverse_fraction: 0.7
+  similarity_limit: 0.7
+  band_edges: [1.0, 2.0, 3.0]
+  seed: ${runtime.seed}
   skip_observed: true
 
 oracle:

@@ -669,6 +669,12 @@ class JSONLinesRunWriter(RunWriter):
         log_scores = _aligned_predictions(
             record.log_scores, len(candidates), "log_scores", record.round_index
         )
+        # The selector's own columns cover the eligible candidates; a molecule the
+        # pool filter removed gets empty cells.
+        selector_columns = {
+            name: dict(zip(eligible_rows, values, strict=True))
+            for name, values in (scores.pool_columns or {}).items()
+        }
         prediction_columns = [
             name
             for name, values in (
@@ -696,6 +702,7 @@ class JSONLinesRunWriter(RunWriter):
             *([record.log_score_column] if log_scores is not None else []),
             *(["passes_sa_filter"] if passed is not None else []),
             "selected",
+            *selector_columns,
             "y",
             *prediction_columns,
             *metadata_columns,
@@ -722,6 +729,7 @@ class JSONLinesRunWriter(RunWriter):
                     *([] if log_scores is None else [log_scores[index]]),
                     *([] if passed is None else [bool(passed[index])]),
                     index in selected_row_set,
+                    *(values.get(index, "") for values in selector_columns.values()),
                     "" if target is None else _csv_value(target),
                     *(
                         values[index]

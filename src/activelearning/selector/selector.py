@@ -1,6 +1,6 @@
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, Sequence
 
@@ -17,6 +17,8 @@ class SelectionScores:
     acquisition_scores: tuple[float, ...]
     ranking_scores: tuple[float, ...]
     selected_indices: tuple[int, ...]
+    #: Further per-candidate columns for the round's CSVs, one value per pool candidate.
+    pool_columns: Mapping[str, tuple[Any, ...]] | None = None
 
 
 class Selector(ABC, ALRuntimeMixin):
@@ -57,12 +59,14 @@ class Selector(ABC, ALRuntimeMixin):
         acquisition_scores: Sequence[float],
         ranking_scores: Sequence[float],
         selected_indices: Sequence[int],
+        pool_columns: Mapping[str, tuple[Any, ...]] | None = None,
     ) -> None:
         """Store one completed selection's scores for optional diagnostics."""
         self._pending_selection_scores = SelectionScores(
             acquisition_scores=tuple(float(score) for score in acquisition_scores),
             ranking_scores=tuple(float(score) for score in ranking_scores),
             selected_indices=tuple(int(index) for index in selected_indices),
+            pool_columns=pool_columns,
         )
 
     def drain_selection_scores(self) -> SelectionScores | None:

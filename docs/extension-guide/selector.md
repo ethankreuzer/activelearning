@@ -46,6 +46,7 @@ Review the built-in selectors as concrete examples before writing your own:
 
 - [`TopKAcquisitionSelector`](../reference/activelearning/selector/score_selector/#activelearning.selector.score_selector.TopKAcquisitionSelector) — picks the top-K candidates by acquisition score; the simplest selector.
 - [`CostAwareSelector`](../reference/activelearning/selector/cost_aware_selector/#activelearning.selector.cost_aware_selector.CostAwareSelector) — selects candidates by score-per-unit-cost within the round budget; the default for multi-fidelity experiments.
+- [`DiverseStratifiedSelector`](../reference/activelearning/selector/diverse_stratified_selector/#activelearning.selector.diverse_stratified_selector.DiverseStratifiedSelector) — takes the best molecules that are not near-copies of each other, plus equal random draws from bands of lower predicted pProp; needs a surrogate that predicts pProp.
 
 Source: `src/activelearning/selector/`.
 

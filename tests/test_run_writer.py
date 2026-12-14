@@ -532,6 +532,20 @@ def test_run_writer_writes_surrogate_predictions_for_the_pool(tmp_path) -> None:
     assert [float(row["gp_std"]) for row in rows] == [0.01, 0.02, 0.03, 0.04]
 
 
+def test_the_selectors_own_columns_are_written(tmp_path) -> None:
+    run_writer = JSONLinesRunWriter(output_dir=tmp_path)
+    run_writer.start_run({})
+    parts = ("band", "", "diverse", "")
+    scores = replace(_SCORES, pool_columns={"selection_part": parts})
+
+    run_writer.record_round(_scored_round_record(scores))
+
+    with (tmp_path / _SCORED_SAMPLES_PATH).open(newline="") as handle:
+        assert [row["selection_part"] for row in csv.DictReader(handle)] == list(parts)
+    with (tmp_path / _SELECTED_SAMPLES_PATH).open(newline="") as handle:
+        assert [row["selection_part"] for row in csv.DictReader(handle)] == ["band", "diverse"]
+
+
 def test_run_writer_omits_prediction_columns_without_predictions(tmp_path) -> None:
     """A round that predicted nothing gains no empty columns."""
     run_writer = JSONLinesRunWriter(output_dir=tmp_path)

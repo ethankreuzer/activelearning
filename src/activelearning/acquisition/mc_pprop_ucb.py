@@ -99,6 +99,14 @@ class MCDropoutPPropUCB(Acquisition):
         values = self._combine(mean, std)
         return values if cost_weighting is None else cost_weighting(values, cand_list)
 
+    def predicted_pprop(self, candidates: Iterable[Candidate]) -> list[float]:
+        """Return each molecule's mean predicted pProp; ``nan`` if it was rejected."""
+        smiles = [str(c.x) for c in candidates]
+        if not smiles:
+            return []
+        mean, _ = self._attached().predict_pprop_moments(smiles)
+        return np.asarray(mean, dtype=np.float64).tolist()
+
     def score_with_log(
         self,
         candidates: Iterable[Candidate],

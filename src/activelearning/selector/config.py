@@ -7,9 +7,12 @@ be added to ``SelectorConfig``.
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from activelearning.selector.cost_aware_selector import CostAwareSelector
+from activelearning.selector.diverse_stratified_selector import (
+    DiverseStratifiedSelector,
+)
 from activelearning.selector.score_selector import TopKAcquisitionSelector
 from activelearning.selector.selector import Selector
 
@@ -43,7 +46,37 @@ class CostAwareSelectorConfig(BaseModel):
         return CostAwareSelector(skip_observed=self.skip_observed)
 
 
+class DiverseStratifiedSelectorConfig(BaseModel):
+    """Configuration for the diverse greedy plus stratified dock set.
+
+    See :class:`~activelearning.selector.diverse_stratified_selector.DiverseStratifiedSelector`.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["DiverseStratifiedSelector"] = "DiverseStratifiedSelector"
+    diverse_fraction: float = Field(default=0.7, gt=0.0, le=1.0)
+    similarity_limit: float = Field(default=0.7, gt=0.0, le=1.0)
+    band_edges: list[float] = Field(default=[1.0, 2.0, 3.0], min_length=1)
+    seed: int = Field(default=42, ge=0)
+    skip_observed: bool = _SKIP_OBSERVED
+
+    @field_validator("band_edges")
+    @classmethod
+    def _increasing(cls, edges: list[float]) -> list[float]:
+        if any(not low < high for low, high in zip(edges, edges[1:])):
+            raise ValueError("band_edges must be increasing.")
+        return edges
+
+    def build(self) -> Selector:
+        return DiverseStratifiedSelector(**self.model_dump(exclude={"type"}))
+
+
 SelectorConfig = Annotated[
-    Union[TopKAcquisitionSelectorConfig, CostAwareSelectorConfig],
+    Union[
+        TopKAcquisitionSelectorConfig,
+        CostAwareSelectorConfig,
+        DiverseStratifiedSelectorConfig,
+    ],
     Field(discriminator="type"),
 ]
