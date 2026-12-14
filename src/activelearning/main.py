@@ -726,6 +726,8 @@ _INPUT_FILE_KEYS = frozenset(
         "file_path",
         "checkpoint_path",
         "state_path",
+        "initial_state_path",
+        "hyperparameters_path",
         "store_path",
         "smiles_path",
         "model_name_or_path",
@@ -742,7 +744,7 @@ _INPUT_FILE_KEYS = frozenset(
 _INPUT_DIR_KEYS = frozenset({"package_path", "dockfiles_dir"})
 
 #: Keys that name where a run WRITES. Never recorded as inputs.
-_OUTPUT_KEYS = frozenset({"output_dir", "log_dir", "cache_dir", "subset_dir"})
+_OUTPUT_KEYS = frozenset({"output_dir", "log_dir", "cache_dir", "subset_dir", "refit_dir"})
 
 
 def _iter_config_file_candidates(

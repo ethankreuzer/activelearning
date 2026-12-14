@@ -1,0 +1,21 @@
+# Hyperparameters of the unique55 MiniMol surrogate: W&B sweep dndcgj8s, run unique-sweep-55
+# (config 0d532538). Fixed for the whole loop; every round refits with them from scratch.
+# base_* are learning rates at batch 12288 and are scaled by sqrt(batch_size / 12288).
+
+batch_size: 2048
+head_layers: 2
+head_width: 2048
+head_dropout: 0.1
+trunk_dropout: 0.1
+base_trunk: 0.0007449171911619524
+base_head: 0.00011257849495381024
+r_tail: 14.175226198160267
+w_pair: 0.11881535800606018
+w_std: 30
+weight_decay: 0.01
+eta_min: 1.0e-08
+freeze_epochs: 5
+unfrozen_epochs: 40
+patience: 10
+pair_samples: 10000
+pair_tail_share: 0.2

@@ -153,6 +153,42 @@ class DeterministicMiniMolSurrogateConfig(BaseModel):
         return DeterministicMiniMolSurrogate(**self.model_dump(exclude={"type"}))
 
 
+class RefitMiniMolSurrogateConfig(BaseModel):
+    """Configuration for the MiniMol surrogate retrained from scratch every round.
+
+    See
+    :class:`~activelearning.applications.molecules.refit_minimol_surrogate.RefitMiniMolSurrogate`.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    type: Literal["RefitMiniMolSurrogate"] = "RefitMiniMolSurrogate"
+    hyperparameters_path: Path
+    refit_dir: Path
+    data_dir: Path
+    cache_dir: Path
+    initial_state_path: Path | None = None
+    refit_seed: int = 0
+    num_workers: int = Field(default=4, ge=0)
+    package_path: Path
+    hitrate_params: Path
+    score_pprop_table: Path
+    hitrate_target: str = "ampc"
+    pki_threshold: float = 6.5
+    batch_size: int = Field(default=512, ge=1)
+    noise_std: float | None = Field(default=None, ge=0.0)
+    pool_samples_path: str | None = None
+    pprop_samples_path: str | None = None
+
+    def build(self) -> Surrogate:
+        """Build the surrogate; nothing is trained or loaded until it is fitted."""
+        from activelearning.applications.molecules.refit_minimol_surrogate import (
+            RefitMiniMolSurrogate,
+        )
+
+        return RefitMiniMolSurrogate(**self.model_dump(exclude={"type"}))
+
+
 class BoTorchGPSurrogateConfig(BaseModel):
     """Configuration for the numeric-input BoTorch Gaussian process surrogate.
 
@@ -646,6 +682,7 @@ SurrogateConfig = Annotated[
         DummyMeanSurrogateConfig,
         MCDropoutMiniMolSurrogateConfig,
         DeterministicMiniMolSurrogateConfig,
+        RefitMiniMolSurrogateConfig,
         BoTorchGPSurrogateConfig,
         FixedFeatureGPSurrogateConfig,
         SubsetFixedFeatureGPSurrogateConfig,
