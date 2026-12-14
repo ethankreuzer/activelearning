@@ -95,10 +95,25 @@ fi
 N_TRAIN_STEPS=5000
 MAX_GENERATION_ATTEMPTS="${MAX_GENERATION_ATTEMPTS:-500000}"
 TRANSFORM="power"
-LOSS="vargrad"
-# Unused under vargrad, which has no log_z parameter; passed only so these arms
-# are configured exactly as the ExactGP arms of the earlier scan were.
+# The loss, "." blocking and RTB's log Z start are chosen from the environment, and the
+# defaults reproduce every earlier arm: VarGrad, "." allowed, log_z 0.
+#   LOSS=rtb BLOCK_DOT=1 ARM_SUFFIX=_nodot-rtb  sbatch jobs/k_ladder_mila.sh exactgp 250 42
+#   LOSS=vargrad BLOCK_DOT=1 ARM_SUFFIX=_nodot  sbatch jobs/k_ladder_mila.sh exactgp 250 42
+# BLOCK_DOT=1 sets sampler.block_fragment_separator: no token containing "." is ever sampled.
+# Under rtb, log_z starts at the log E_prior[R] estimated on this surrogate's gp_molformer_set
+# (derive_reward_scale, the function the in-loop calibration uses) plus LOG_Z_OFFSET, as in
+# config/ampc/refit_minimol_al.yaml. Under vargrad, which has no log_z parameter, it is 0 and
+# unused, as in the ExactGP arms of the earlier scan.
+LOSS="${LOSS:-vargrad}"
+BLOCK_DOT="${BLOCK_DOT:-0}"
+LOG_Z_OFFSET="${LOG_Z_OFFSET:--2.0}"
+if [[ ! "${LOSS}" =~ ^(vargrad|rtb)$ || ! "${BLOCK_DOT}" =~ ^[01]$ \
+      || ! "${LOG_Z_OFFSET}" =~ ^-?[0-9]*\.?[0-9]+$ ]]; then
+  echo "LOSS must be vargrad or rtb, BLOCK_DOT 0 or 1 and LOG_Z_OFFSET a number." >&2
+  exit 2
+fi
 INITIAL_LOG_Z="0"
+LOG_Z_ESTIMATE="none"
 LOG_Z_LR="0.01"
 WANDB_PROJECT="thesis-ampc-k-ladder"
 
@@ -190,6 +205,36 @@ if [[ -n "${ARM_SUFFIX}" && ! "${ARM_SUFFIX}" =~ ^_[A-Za-z0-9.-]+$ ]]; then
   exit 2
 fi
 ARM="${ARM}${ARM_SUFFIX}"
+# A name that does not say what the arm is made things unreadable once before: the loss and the
+# "." blocking must both be in it.
+if [[ "${BLOCK_DOT}" == "1" && "${ARM_SUFFIX}" != *nodot* ]] \
+   || [[ "${LOSS}" == "rtb" && "${ARM_SUFFIX}" != *rtb* ]]; then
+  echo "ARM_SUFFIX must contain nodot when BLOCK_DOT=1 and rtb when LOSS=rtb (got '${ARM_SUFFIX}')." >&2
+  exit 2
+fi
+
+if [[ "${LOSS}" == "rtb" ]]; then
+  LOG_Z_LINE="$(uv run --no-sync python - "${EVAL_CSV}" "${K}" "${LOG_Z_OFFSET}" "${BETA}" "${LOG_SCORE_FLOOR}" <<'PY'
+import csv
+import sys
+
+from activelearning.sampler.reward_calibration import derive_reward_scale
+
+path, k, offset, beta, floor = sys.argv[1], *map(float, sys.argv[2:])
+with open(path, newline="") as handle:
+    scores = [float(row["score_gibbon_log"]) for row in csv.DictReader(handle)]
+scale = derive_reward_scale(scores, k)
+# The two derivations must agree, or the log Z would belong to another reward.
+if abs(scale.beta - beta) > 1e-4 * beta + 1e-6 or abs(scale.floor - floor) > 0.06:
+    sys.exit(f"derive_reward_scale gives beta {scale.beta}, floor {scale.floor}; "
+             f"k_ladder_params.py gave {beta}, {floor}.")
+print(f"{scale.log_z:.6f} {scale.log_z + offset:.6f}")
+PY
+)"
+  read -r LOG_Z_ESTIMATE INITIAL_LOG_Z <<< "${LOG_Z_LINE}"
+fi
+BLOCK_DOT_BOOL="false"; BLOCK_DOT_TAG=""
+if [[ "${BLOCK_DOT}" == "1" ]]; then BLOCK_DOT_BOOL="true"; BLOCK_DOT_TAG=",nodot"; fi
 
 OUTPUT_DIR="outputs/ampc/k_ladder/${ARM}"
 REJECT_LOG_PATH="${OUTPUT_DIR}/rejects_round_{round}.csv"
@@ -205,7 +250,7 @@ TRAINING_SAMPLE_LOG_PATH="${OUTPUT_DIR}/training_samples_round_{round}.csv.gz"
 GENERATION_SUMMARY_PATH="${OUTPUT_DIR}/generation_summary_round_{round}.json"
 
 RUN_NAME="${ARM//_/-}-${SLURM_JOB_ID:-local}"
-TAGS="k-ladder${DESALT_TAG},no-docking,${TRANSFORM},K${K},beta${BETA},vargrad,floor${LOG_SCORE_FLOOR},floor-p5,steps${N_TRAIN_STEPS},${SURROGATE_TAGS},restored-state,1-round,seed${SEED}${ARM_SUFFIX:+,suffix${ARM_SUFFIX}}"
+TAGS="k-ladder${DESALT_TAG},no-docking,${TRANSFORM},K${K},beta${BETA},${LOSS}${BLOCK_DOT_TAG},floor${LOG_SCORE_FLOOR},floor-p5,steps${N_TRAIN_STEPS},${SURROGATE_TAGS},restored-state,1-round,seed${SEED}${ARM_SUFFIX:+,suffix${ARM_SUFFIX}}"
 
 # Restated as one YAML value each rather than overridden field by field:
 # OmegaConf.from_dotlist reads every path segment as a dict key, so
@@ -226,6 +271,7 @@ OVERRIDES=(
   "sampler.log_z_learning_rate=${LOG_Z_LR}"
   "sampler.max_generation_attempts=${MAX_GENERATION_ATTEMPTS}"
   "sampler.desalt_largest_fragment=${DESALT_BOOL}"
+  "sampler.block_fragment_separator=${BLOCK_DOT_BOOL}"
   "runtime.seed=${SEED}"
   "run_writer.output_dir=${OUTPUT_DIR}"
   "sampler.reject_log_path=${REJECT_LOG_PATH}"
@@ -246,6 +292,7 @@ export HF_HUB_OFFLINE=1   # nothing is downloaded: the prior and encoder are cac
 echo "arm        ${ARM}"
 echo "surrogate  ${SURROGATE}   (${FITTED_DIR})"
 echo "desalt     ${DESALT_BOOL}   (sampler.desalt_largest_fragment)"
+echo "loss       ${LOSS}   block '.' ${BLOCK_DOT_BOOL}   initial_log_z ${INITIAL_LOG_Z}   (prior estimate ${LOG_Z_ESTIMATE}, offset ${LOG_Z_OFFSET})"
 echo "K          ${K}   beta ${BETA}   floor ${LOG_SCORE_FLOOR} (5th percentile)"
 echo "dist       median ${DIST_MEDIAN}   p99 ${DIST_P99}   p5 ${DIST_P5}   n ${DIST_N}"
 echo "steps      ${N_TRAIN_STEPS}   seed ${SEED}   max_generation_attempts ${MAX_GENERATION_ATTEMPTS}"
@@ -270,6 +317,8 @@ print("acq score_chunk_size  ", cfg.acquisition.score_chunk_size)
 print("sampler.beta          ", sampler.beta)
 print("sampler.log_score_floor", sampler.log_score_floor)
 print("sampler.loss          ", sampler.loss)
+print("sampler.initial_log_z ", sampler.initial_log_z)
+print("sampler.block_fragment_separator", sampler.block_fragment_separator)
 print("sampler.n_train_steps ", sampler.n_train_steps)
 print("sampler.max_generation_attempts", sampler.max_generation_attempts)
 print("sampler.desalt_largest_fragment", sampler.desalt_largest_fragment)
@@ -319,6 +368,10 @@ cat > "${OUTPUT_DIR}/arm_params.json" <<JSON
   "max_generation_attempts": ${MAX_GENERATION_ATTEMPTS},
   "reward_transform": "${TRANSFORM}",
   "loss": "${LOSS}",
+  "block_fragment_separator": ${BLOCK_DOT_BOOL},
+  "initial_log_z": ${INITIAL_LOG_Z},
+  "log_z_estimate": "${LOG_Z_ESTIMATE}",
+  "log_z_offset": ${LOG_Z_OFFSET},
   "state_path": "${STATE_PATH}",
   "base_config": "${BASE_CONFIG}",
   "slurm_job_id": "${SLURM_JOB_ID:-none}",
