@@ -1,0 +1,152 @@
+# Multi-round active learning with the MiniMol surrogate, retrained from scratch every round.
+#
+# A round: refit MiniMol on the 300,000 base molecules plus everything docked so far, rederive beta,
+# the floor and the starting log_z from K on the prior set, train a fresh S3-GFN policy on the greedy score, generate
+# 100,000 molecules, dock the best ones not docked before. jobs/refit_minimol_al_nibi.sh sets
+# run_name, model, K and the size of the run.
+#
+# Needs data/minimol_refit/ (base data and the three starting checkpoints) and
+# cache/ampc/exact_dkl_top_n/gp_molformer_set.smiles.txt (the prior set); neither is in git.
+
+run_name: ???
+model: ???  # smart47, decent53 or unique55
+
+runtime:
+  device: cuda
+  precision: 32
+  seed: 42
+
+dataset:
+  # The base set on the y scale: what the selector must not dock again. The surrogate trains on the
+  # same molecules' pProp, from data/minimol_refit/train.csv.
+  type: ListDataset
+  initial_data:
+    path: data/ampc_svgpscale_300000.csv
+    x_columns: SMILE
+    y_column: y
+    fidelity_column: fidelity
+
+surrogate:
+  type: RefitMiniMolSurrogate
+  hyperparameters_path: config/ampc/minimol_refit/${model}.yaml
+  # Round 1 has nothing docked, so it uses the model already trained on the base set.
+  initial_state_path: data/minimol_refit/models/${model}.pt
+  refit_dir: outputs/ampc/refit_minimol_al/${run_name}/surrogate
+  data_dir: data/minimol_refit
+  cache_dir: cache/minimol_refit
+  package_path: minimol_ampc_encoder
+  hitrate_params: ampc_hitrate_fits/fitted_params.json
+  score_pprop_table: ampc_hitrate_fits/data/ampc_full_scores_1p7b.df
+  batch_size: 512
+
+acquisition:
+  type: PPropMean
+
+# Reward and generation settings are those of the MiniMol K ladder
+# (jobs/k_ladder_minimol_det_mila.sh); the generation limits are the multi-round GP run's. The loss
+# and its log_z start come from the variants in jobs/s3gfn_variants_k1000_4gpu.sh, which also chose
+# K = 1000 and kept the policy's dropout on (the default; nothing here turns it off).
+sampler:
+  type: S3GFNSampler
+  seed: ${runtime.seed}
+  n_samples: 100000
+  fidelities: [1]
+  model_name_or_path: ibm-research/GP-MoLFormer-Uniq
+  tokenizer_name_or_path: ibm-research/MoLFormer-XL-both-10pct
+  trust_remote_code: true
+  performance_mode: optimized
+  max_length: 80
+  batch_size: 64
+  replay_batch_size: 64
+  generation_batch_size: 128
+  n_train_steps: 5000
+  num_warmup_steps: 10
+  loss: rtb
+  log_z_learning_rate: 0.01
+  reward_transform: power
+  # beta, the floor and the starting log_z follow the surrogate: all are rederived every round.
+  reward_calibration:
+    k: ???
+    prior_set_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.smiles.txt
+    floor_percentile: 5.0
+    # Start log_z 2 nats below the prior set's estimate. Started too high, RTB can put probability
+    # on molecules that never end, which no loss term sees.
+    log_z_offset: -2.0
+  aux_coefficient: 0.001
+  sa_threshold: 4.0
+  desalt_largest_fragment: true
+  # No salt or counter-ion tails: the policy otherwise hides low scorers behind them.
+  block_fragment_separator: true
+  max_generation_attempts: 500000
+  min_pool_size: 10000
+  pool_log_path: outputs/ampc/refit_minimol_al/${run_name}/generated_pool_round_{round}.csv
+  reject_log_path: outputs/ampc/refit_minimol_al/${run_name}/rejects_round_{round}.csv
+  generation_summary_path: outputs/ampc/refit_minimol_al/${run_name}/generation_summary_round_{round}.json
+  training_sample_log_path: outputs/ampc/refit_minimol_al/${run_name}/training_samples_round_{round}.csv.gz
+  training_step_log_path: outputs/ampc/refit_minimol_al/${run_name}/training_steps_round_{round}.csv
+  prior_score_log_path: outputs/ampc/refit_minimol_al/${run_name}/prior_scores_round_{round}.csv.gz
+
+pool_filter:
+  sa_threshold: ${sampler.sa_threshold}
+
+selector:
+  type: CostAwareSelector
+  skip_observed: true
+
+oracle:
+  type: Dock3Oracle
+  mol_repr: smiles
+  indock_template: /project/def-mailhoto/share/ampc_chemstep_dockfiles/dockfiles/INDOCK
+  dockfiles_dir: /project/def-mailhoto/share/ampc_chemstep_dockfiles/dockfiles/
+  dockenv_sh: /home/ethankrz/dock/dockenv_nibi.sh
+  # The 2022 build the AmpC grids were validated against, not dock-3.8.0 of 2025.
+  dock64_exe: /project/def-mailhoto/soft/software/dock-3.8.0-2022/bin/dock64
+  fidelity_costs:
+    1: 1.0
+  fidelity_confidences:
+    1: 1.0
+  num_workers: null
+  ligbuild_timeout: 150
+  hitrate_params: ampc_hitrate_fits/fitted_params.json
+  score_pprop_table: ampc_hitrate_fits/data/ampc_full_scores_1p7b.df
+  hitrate_target: ampc
+  pki_threshold: 6.5
+
+budget:
+  # The two-round test; the job script sets all three for a real run.
+  available_budget: 2000.0
+  max_rounds: 2
+  schedule:
+    type: constant
+    value: 1000.0
+
+# Starting the same run again continues it; see src/activelearning/round_checkpoint.py.
+checkpoint:
+  dir: outputs/ampc/refit_minimol_al/${run_name}/checkpoint
+  oracle_chunk_size: 500
+
+logger:
+  type: MultiLogger
+  loggers:
+    - type: ConsoleLogger
+      project_name: single-fidelity-active-learning
+      run_name: ${run_name}
+    - type: WandbLogger
+      project_name: single-fidelity-active-learning
+      run_name: ${run_name}
+
+run_writer:
+  type: JSONLinesRunWriter
+  output_dir: outputs/ampc/refit_minimol_al/${run_name}
+  write_samples: true
+  write_sample_scores: true
+  write_config: true
+
+diagnostics:
+  docked_sa_threshold: 4.0
+  # The 59,226 screen molecules that neither trained a model nor picked its epoch. Unweighted.
+  held_out_sets:
+    - name: ampc_screen_report
+      path: data/minimol_refit/report_y.csv
+      x_column: SMILES
+      y_column: y
