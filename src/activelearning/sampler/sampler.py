@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import Any, Callable, Iterable, Optional, Sequence
 
 from activelearning.utils.types import Candidate, Observation
@@ -18,6 +19,17 @@ class Sampler(ABC, ALRuntimeMixin):
     #: :meth:`sample` calls this once ``get_resolved_settings`` can describe it,
     #: so the settings are recorded before the hours of training that follow.
     settings_listener: Optional[Callable[[], None]] = None
+
+    def get_resume_state(self) -> dict[str, Any]:
+        """Return what the sampler carries from one round to the next.
+
+        Saved with every round, so that an interrupted run continues with it. Empty for a
+        sampler that carries nothing.
+        """
+        return {}
+
+    def set_resume_state(self, state: Mapping[str, Any]) -> None:
+        """Restore what :meth:`get_resume_state` returned."""
 
     @abstractmethod
     def sample(

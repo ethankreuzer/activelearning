@@ -115,6 +115,13 @@ class RunWriter(ABC):
     def start_run(self, metadata: dict[str, Any]) -> None:
         """Write run metadata before the first active-learning round."""
 
+    def resume_run(self, metadata: dict[str, Any], *, completed_rounds: int) -> None:
+        """Continue the records of an interrupted run after ``completed_rounds`` rounds.
+
+        By default the same as :meth:`start_run`.
+        """
+        self.start_run(metadata)
+
     @abstractmethod
     def record_round(
         self,
@@ -257,6 +264,48 @@ class JSONLinesRunWriter(RunWriter):
         if not self.write_config:
             persisted_manifest.pop("config", None)
         self._write_json("run_manifest.json", persisted_manifest)
+        self._write_experiment_log()
+        self._started = True
+
+    def resume_run(self, metadata: dict[str, Any], *, completed_rounds: int) -> None:
+        """Keep the finished rounds' records and drop one the interruption left half done.
+
+        Stage records all stay, each with its own timestamp: a stage the interrupted round
+        finished is not always run again. The first manifest stays too; this start's goes to
+        ``run_manifest_resume_N.json``.
+        """
+        kept: dict[Path, list[str]] = {self._rounds_path: [], self._stages_path: []}
+        for path, lines in kept.items():
+            text = path.read_text(encoding="utf-8") if path.exists() else ""
+            for line in text.splitlines():
+                try:
+                    round_index = json.loads(line)["round_index"]
+                except json.JSONDecodeError:
+                    continue  # cut off by the interruption
+                if path == self._stages_path or round_index <= completed_rounds:
+                    lines.append(line)
+        self._manifest = _deep_merge(self.metadata, metadata)
+        self._method = _resolve_method(self._manifest, self.output_dir)
+        self._seed = _resolve_seed(self._manifest)
+        for path, lines in kept.items():
+            temporary = path.with_name(path.name + ".tmp")
+            temporary.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+            os.replace(temporary, path)
+        number = 1 + len(list(self.output_dir.glob("run_manifest_resume_*.json")))
+        manifest = {"resumed_after_round": completed_rounds, **self._manifest}
+        if not self.write_config:
+            manifest.pop("config", None)
+        self._write_json(f"run_manifest_resume_{number}.json", manifest)
+        for line in kept[self._rounds_path]:
+            payload = json.loads(line)
+            self._append_experiment_row(
+                round_index=payload["round_index"],
+                observations=[
+                    Observation(x=o["x"], y=o["y"], fidelity=o["fidelity"])
+                    for o in payload["valid_observations"]
+                ],
+                cumulative_cost=payload["cumulative_cost"],
+            )
         self._write_experiment_log()
         self._started = True
 

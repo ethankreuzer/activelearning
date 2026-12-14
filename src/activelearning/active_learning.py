@@ -25,6 +25,11 @@ from activelearning.pool_filter import SAPoolFilter
 from activelearning.monitoring.profiling import profile_operation
 from activelearning.monitoring.resolved_settings import ResolvedSettingsRecorder
 from activelearning.monitoring.run_writer import RoundRecord, RunWriter
+from activelearning.round_checkpoint import (
+    FinishedRound,
+    Proposal,
+    RoundCheckpoint,
+)
 from activelearning.runtime import (
     DEFAULT_RUNTIME_CONTEXT,
     RuntimeContext,
@@ -78,6 +83,7 @@ def active_learning(
     run_writer: RunWriter | None = None,
     diagnostics_config: DiagnosticsConfig = DiagnosticsConfig(),
     pool_filter: SAPoolFilter | None = None,
+    checkpoint: RoundCheckpoint | None = None,
 ) -> tuple[Dataset, float, int]:
     """Execute the active learning loop with budget constraints.
 
@@ -120,6 +126,9 @@ def active_learning(
         Controls optional diagnostic enrichment for configured sinks. Core round
         metrics and profiling remain active when diagnostics are disabled; with
         no logger or run writer, diagnostics are skipped.
+    checkpoint : RoundCheckpoint, optional
+        Saves every round's progress. If it already holds finished rounds, the
+        run continues after them instead of starting over.
 
     Returns
     -------
@@ -174,10 +183,17 @@ def active_learning(
         # Catches misconfigured schedules (e.g. sigmoid with too-slow start) that
         # would silently terminate the experiment.
         budget.validate_schedule(min_query_cost=oracle.get_min_query_cost())
+        finished_rounds = [] if checkpoint is None else checkpoint.finished_rounds()
         _start_run_logging(
             run_writer=run_writer,
             dataset=dataset,
             initial_budget=initial_budget,
+            completed_rounds=(
+                len(finished_rounds)
+                if finished_rounds
+                or (checkpoint is not None and checkpoint.load_proposal(1) is not None)
+                else None
+            ),
         )
         # Read once, before the first round, so a missing or malformed file
         # fails now rather than after the first round's hours of docking.
@@ -189,9 +205,22 @@ def active_learning(
         # dropped before the dataset sees it, so without this list a failed
         # query stays as attractive to the selector as it was the first time
         # and is retried, at full price, for the same failure, every round.
-        # Held only for this run; nothing here resumes a previous one, and a
-        # resume would have to rebuild it from the rounds' queried_observations.
         attempted_candidates: list[Candidate] = []
+
+        for finished in finished_rounds:
+            attempted_candidates.extend(finished.selected)
+            dataset.add_observations(finished.observations)
+            budget.consume(finished.cost)
+            sampler.set_resume_state(finished.sampler_state)
+            surrogate_prequential_history = finished.prequential_history
+            num_rounds += 1
+        if finished_rounds:
+            _logger.info(
+                "Continuing after %d finished round(s): %d observations, budget %.6g left.",
+                num_rounds,
+                len(dataset.get_observations_iterable()),
+                budget.available_budget,
+            )
 
         while budget.available_budget > 0 and (
             budget.max_rounds is None or num_rounds < budget.max_rounds
@@ -276,22 +305,35 @@ def active_learning(
                 sampler,
                 round_index=num_rounds + 1,
             )
-            # Let the sampler build its candidate pool from the current acquisition,
-            # observations, and oracle cost model.
-            with profile_operation(profiling, "sampler/sample"):
-                samples = sampler.sample(
-                    acquisition=acquisition,
-                    observations=observations,
-                    cost_fn=oracle.get_costs,
-                )
-            # Policy training and generation are done: the longest stage of the
-            # round before docking, and every per-step figure it produced.
-            record_finished_stage(
-                stage="sampler",
-                component_name="sampler",
-                component=sampler,
-                **stage_kwargs,
+            # Set when an earlier start of this run got as far as selecting this
+            # round's molecules; the round then goes straight to the oracle.
+            proposal = (
+                None if checkpoint is None else checkpoint.load_proposal(num_rounds + 1)
             )
+            if proposal is None:
+                # Let the sampler build its candidate pool from the current
+                # acquisition, observations, and oracle cost model.
+                with profile_operation(profiling, "sampler/sample"):
+                    samples = sampler.sample(
+                        acquisition=acquisition,
+                        observations=observations,
+                        cost_fn=oracle.get_costs,
+                    )
+                # Policy training and generation are done: the longest stage of
+                # the round before docking, and every per-step figure it produced.
+                record_finished_stage(
+                    stage="sampler",
+                    component_name="sampler",
+                    component=sampler,
+                    **stage_kwargs,
+                )
+            else:
+                _logger.info(
+                    "Round %d: continuing with the saved pool and selection.",
+                    num_rounds + 1,
+                )
+                samples = proposal.proposed
+                sampler.set_resume_state(proposal.sampler_state)
 
             # Remove ineligible candidates before ANY selection strategy runs,
             # so the constraint does not depend on how the selector ranks. The
@@ -326,32 +368,38 @@ def active_learning(
             with profile_operation(profiling, "budget/get_round_budget"):
                 round_budget = budget.get_round_budget(num_rounds)
 
-            with profile_operation(profiling, "selector/select"):
-                selected_samples = list(
-                    selector(
-                        samples,
-                        acquisition=acquisition,
-                        cost_fn=oracle.get_costs,
-                        round_budget=round_budget,
-                        # The same list the surrogate was fitted on, so a
-                        # selector that skips already-observed candidates reads
-                        # exactly the labels the dataset holds this round.
-                        observations=observations,
-                        attempted=attempted_candidates,
+            if proposal is None:
+                with profile_operation(profiling, "selector/select"):
+                    selected_samples = list(
+                        selector(
+                            samples,
+                            acquisition=acquisition,
+                            cost_fn=oracle.get_costs,
+                            round_budget=round_budget,
+                            # The same list the surrogate was fitted on, so a
+                            # selector that skips already-observed candidates reads
+                            # exactly the labels the dataset holds this round.
+                            observations=observations,
+                            attempted=attempted_candidates,
+                        )
                     )
+                # Keep the selector's per-candidate scores for this round's record
+                # so the run writer can persist them and diagnostics can summarize
+                # them.
+                score_drain = getattr(selector, "drain_selection_scores", None)
+                selection_scores = score_drain() if callable(score_drain) else None
+                # How much of the pool the selector refused because it had already
+                # been queried. Worth a series of its own: it rises exactly when
+                # the sampler starts re-proposing what it has already been
+                # rewarded for, which a count of selected candidates cannot show.
+                excluded_drain = getattr(selector, "drain_excluded_count", None)
+                num_already_queried = (
+                    excluded_drain() if callable(excluded_drain) else None
                 )
-            # Keep the selector's per-candidate scores for this round's record so the
-            # run writer can persist them and diagnostics can summarize them.
-            score_drain = getattr(selector, "drain_selection_scores", None)
-            selection_scores = score_drain() if callable(score_drain) else None
-            # How much of the pool the selector refused because it had already
-            # been queried. Worth a series of its own: it rises exactly when
-            # the sampler starts re-proposing what it has already been
-            # rewarded for, which a count of selected candidates cannot show.
-            excluded_drain = getattr(selector, "drain_excluded_count", None)
-            num_already_queried = (
-                excluded_drain() if callable(excluded_drain) else None
-            )
+            else:
+                selected_samples = list(proposal.selected)
+                selection_scores = proposal.selection_scores
+                num_already_queried = proposal.num_already_queried
 
             # No candidates selected for this round; terminate to avoid stalling.
             if not selected_samples:
@@ -382,6 +430,18 @@ def active_learning(
                 # Budget exhausted - stop iteration.
                 break
 
+            if checkpoint is not None and proposal is None:
+                checkpoint.save_proposal(
+                    num_rounds + 1,
+                    Proposal(
+                        proposed=list(proposed_samples),
+                        selected=selected_samples,
+                        selection_scores=selection_scores,
+                        num_already_queried=num_already_queried,
+                        sampler_state=sampler.get_resume_state(),
+                    ),
+                )
+
             # Consume budget and query oracle for new observations.
             # Filter out any observations with invalid targets (None, NaN, or infinite)
             # before adding to the dataset.
@@ -390,7 +450,11 @@ def active_learning(
                 budget.consume(total_cost)
 
             with profile_operation(profiling, "oracle/query"):
-                new_observations = list(oracle.query(selected_samples))
+                new_observations = (
+                    list(oracle.query(selected_samples))
+                    if checkpoint is None
+                    else checkpoint.query(oracle, num_rounds + 1, selected_samples)
+                )
             # Recorded before the results are validated or filtered: the price
             # was paid for every one of these, so none of them should be
             # queried again, least of all the ones that failed.
@@ -420,7 +484,19 @@ def active_learning(
                 )
 
             with profile_operation(profiling, "dataset/add_observations"):
-                dataset.add_observations(valid_observations)
+                # The dataset's copies say which round they came from, for a
+                # surrogate that treats the rounds apart from the initial data.
+                labelled_observations = [
+                    replace(
+                        observation,
+                        metadata={
+                            **(observation.metadata or {}),
+                            "al_round": num_rounds + 1,
+                        },
+                    )
+                    for observation in valid_observations
+                ]
+                dataset.add_observations(labelled_observations)
             observations_after = list(dataset.get_observations_iterable())
             total_observations = len(observations_after)
 
@@ -599,6 +675,18 @@ def active_learning(
                 record=record,
                 figures=diagnostic_figures,
             )
+            # Last: from here on a restart skips this round.
+            if checkpoint is not None:
+                checkpoint.finish_round(
+                    num_rounds,
+                    FinishedRound(
+                        selected=selected_samples,
+                        observations=labelled_observations,
+                        cost=total_cost,
+                        sampler_state=sampler.get_resume_state(),
+                        prequential_history=surrogate_prequential_history,
+                    ),
+                )
     except BaseException:
         # BaseException, not Exception: reaching the Slurm wall clock arrives as
         # a KeyboardInterrupt via scripts/run_with_sigterm_flush.py.
@@ -637,19 +725,26 @@ def _start_run_logging(
     run_writer: RunWriter | None,
     dataset: Dataset,
     initial_budget: float,
+    completed_rounds: int | None = None,
 ) -> None:
-    """Write run-start artifacts when a run writer is configured."""
+    """Write run-start artifacts when a run writer is configured.
+
+    ``completed_rounds`` is ``None`` for a new run, and otherwise how many
+    rounds of the run being continued are finished.
+    """
     if run_writer is None:
         return
 
-    run_writer.start_run(
-        {
-            "initial_budget": initial_budget,
-            "initial_data": {
-                "initial_observations": list(dataset.get_observations_iterable())
-            },
-        }
-    )
+    metadata = {
+        "initial_budget": initial_budget,
+        "initial_data": {
+            "initial_observations": list(dataset.get_observations_iterable())
+        },
+    }
+    if completed_rounds is None:
+        run_writer.start_run(metadata)
+    else:
+        run_writer.resume_run(metadata, completed_rounds=completed_rounds)
 
 
 def _validate_oracle_results(

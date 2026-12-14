@@ -20,6 +20,7 @@ import math
 import random
 import time
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal, Sequence
 
@@ -701,6 +702,20 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
         )
         self._round_index += 1
         return candidates
+
+    def get_resume_state(self) -> dict[str, Any]:
+        """Return the round count, which seeds each round, and the latest reward scale."""
+        return {
+            "round_index": self._round_index,
+            "beta": self.beta,
+            "log_score_floor": self.log_score_floor,
+        }
+
+    def set_resume_state(self, state: Mapping[str, Any]) -> None:
+        """Restore what :meth:`get_resume_state` returned."""
+        self._round_index = int(state["round_index"])
+        self.beta = state["beta"]
+        self.log_score_floor = state["log_score_floor"]
 
     def get_resolved_settings(self) -> dict[str, Any]:
         """Return what the latest policy was built and trained with.

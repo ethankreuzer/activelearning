@@ -34,6 +34,7 @@ from activelearning.monitoring.diagnostics_config import DiagnosticsConfig
 from activelearning.monitoring.run_writer import RunWriterConfig
 from activelearning.oracle.config import OracleConfig
 from activelearning.pool_filter import PoolFilterConfig
+from activelearning.round_checkpoint import RoundCheckpointConfig
 from activelearning.runtime import RuntimeContextConfig
 from activelearning.sampler.config import (
     SamplerConfig,
@@ -91,6 +92,8 @@ class ActiveLearningConfig(BaseModel):
         Optional durable structured-output configuration.
     diagnostics : DiagnosticsConfig
         Optional diagnostic enrichment controls for either configured sink.
+    checkpoint : RoundCheckpointConfig, optional
+        Where to save what is needed to continue the run after an interruption.
     """
 
     runtime: RuntimeContextConfig = Field(default_factory=RuntimeContextConfig)
@@ -105,6 +108,7 @@ class ActiveLearningConfig(BaseModel):
     logger: LoggerConfig | None = None
     run_writer: RunWriterConfig | None = None
     diagnostics: DiagnosticsConfig = Field(default_factory=DiagnosticsConfig)
+    checkpoint: RoundCheckpointConfig | None = None
 
     @model_validator(mode="after")
     def _resolve_fidelities(self) -> "ActiveLearningConfig":

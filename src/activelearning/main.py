@@ -223,6 +223,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     selector = cfg.selector.build()
     oracle = cfg.oracle.build()
     budget = cfg.budget.build()
+    checkpoint = cfg.checkpoint.build() if cfg.checkpoint is not None else None
+    if checkpoint is not None:
+        # Before the logger and the run writer open this run's records.
+        checkpoint.claim(run_metadata["config"])
     logger = cfg.logger.build() if cfg.logger is not None else None
     run_writer = (
         cfg.run_writer.build(metadata=run_metadata)
@@ -279,6 +283,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         run_writer=run_writer,
         diagnostics_config=cfg.diagnostics,
         pool_filter=pool_filter,
+        checkpoint=checkpoint,
     )
 
     print(f"Done. Rounds: {num_rounds} | Total cost: {total_cost:.4f}")

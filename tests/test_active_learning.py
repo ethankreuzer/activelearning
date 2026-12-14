@@ -1208,7 +1208,11 @@ def test_active_learning_run_writer_records_only_valid_observations():
     assert run_writer.summary["num_observations"] == 2
     assert run_writer.summary["elapsed_time_s"] >= 0.0
     assert len(run_writer.rounds) == 1
-    assert run_writer.rounds[0]["valid_observations"] == stored_observations
+    # The dataset's copies also say which round they came from.
+    assert [(o.x, o.y) for o in run_writer.rounds[0]["valid_observations"]] == [
+        (o.x, o.y) for o in stored_observations
+    ]
+    assert [o.metadata for o in stored_observations] == [{"al_round": 1}] * 2
     assert [observation.x for observation in stored_observations] == [0, 2]
 
 
