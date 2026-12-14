@@ -125,6 +125,41 @@ def test_partition_distributes_remainder_in_input_order() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("docks", "tasks"), [(1, 1), (1000, 1), (2000, 1), (2001, 2), (20000, 10), (50000, 25)]
+)
+def test_molecules_per_task_sets_the_task_count(
+    oracle: SlurmDock3Oracle, docks: int, tasks: int
+) -> None:
+    """The array grows with the query and no task exceeds its size."""
+    oracle._num_array_tasks, oracle._molecules_per_task = None, 2000
+    candidates = [Candidate(x="C", fidelity=0)] * docks
+    with patch.object(
+        oracle, "_submit", side_effect=slurm_module._SubmissionError("test")
+    ) as submit, patch.object(oracle, "_write_query") as write:
+        oracle.query(candidates)
+    submit.assert_called_once()
+    assert submit.call_args.args[1] == tasks
+    assert max(len(chunk) for chunk in write.call_args.args[2]) <= 2000
+
+
+@pytest.mark.parametrize("settings", [{}, {"num_array_tasks": 2, "molecules_per_task": 5}])
+def test_config_needs_exactly_one_task_setting(settings: dict[str, int]) -> None:
+    """A fixed task count and a task size exclude each other."""
+    with pytest.raises(ValueError, match="exactly one of"):
+        SlurmDock3OracleConfig(
+            indock_template="INDOCK",
+            dockfiles_dir="dockfiles",
+            fidelity_costs={0: 32.0},
+            hitrate_params="params.json",
+            score_pprop_table="scores.df",
+            pki_threshold=6.5,
+            shared_work_dir="shared",
+            num_workers=2,
+            **settings,
+        )
+
+
 def test_task_result_round_trip_encodes_nan_as_null(tmp_path: Path) -> None:
     path = tmp_path / "result.json"
     result = _task_result("query", 0, [(3, float("nan"), "failed")])

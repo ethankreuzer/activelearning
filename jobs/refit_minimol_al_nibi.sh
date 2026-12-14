@@ -6,7 +6,8 @@
 #   sbatch jobs/refit_minimol_al_nibi.sh test-smart47 smart47 1000 2 1000
 #
 # TO CONTINUE a run that crashed or ran out of time, submit the same command again. Finished rounds,
-# a finished refit, the round's generated pool and the docking done so far are all kept.
+# a finished refit and the round's generated pool are kept. Each round is docked as one Slurm array
+# of CPU jobs, so a run that dies while docking docks that round again.
 #
 # The first run also builds the graphs of the base set in cache/minimol_refit/ (about 5 GB).
 # W&B is offline here. A continued run writes a second offline directory with the same run id;

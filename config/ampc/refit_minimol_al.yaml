@@ -101,7 +101,8 @@ selector:
   skip_observed: true
 
 oracle:
-  type: Dock3Oracle
+  # Each round is docked as one Slurm array of CPU jobs while this job waits.
+  type: SlurmDock3Oracle
   mol_repr: smiles
   indock_template: /project/def-mailhoto/share/ampc_chemstep_dockfiles/dockfiles/INDOCK
   dockfiles_dir: /project/def-mailhoto/share/ampc_chemstep_dockfiles/dockfiles/
@@ -112,8 +113,26 @@ oracle:
     1: 1.0
   fidelity_confidences:
     1: 1.0
-  num_workers: null
+  cxcalc_exe: /home/ethankrz/dock/cxcalc_fast
   ligbuild_timeout: 150
+  # The round's docks set the number of tasks: 1,000 docks are 1 task, 20,000 are 10, 50,000 are 25.
+  # A full task takes about 30 minutes whatever the round's size: in job 28976569, 500 per task took
+  # about 7 minutes and the largest task peaked at 28 GB.
+  molecules_per_task: 2000
+  # Also each task's --cpus-per-task.
+  num_workers: 48
+  # Must be visible to every node.
+  shared_work_dir: /scratch/ethankrz/activelearning/dock3_queries
+  poll_interval: 60.0
+  # Seconds from submission, queue time included. When it expires the array is cancelled and the
+  # round goes on without its unfinished docks.
+  max_wait: 14400.0
+  sbatch_args:
+    - --account=def-mailhoto_cpu
+    - --nodes=1
+    - --ntasks=1
+    - --mem=64G
+    - --time=01:00:00
   hitrate_params: ampc_hitrate_fits/fitted_params.json
   score_pprop_table: ampc_hitrate_fits/data/ampc_full_scores_1p7b.df
   hitrate_target: ampc
@@ -130,7 +149,8 @@ budget:
 # Starting the same run again continues it; see src/activelearning/round_checkpoint.py.
 checkpoint:
   dir: outputs/ampc/refit_minimol_al/${run_name}/checkpoint
-  oracle_chunk_size: 500
+  # One chunk, so one docking array, per round. A run that dies while docking docks that round again.
+  oracle_chunk_size: null
 
 logger:
   type: MultiLogger

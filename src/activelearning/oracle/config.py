@@ -399,12 +399,20 @@ class SlurmDock3OracleConfig(Dock3OracleConfig):
 
     type: Literal["SlurmDock3Oracle"] = "SlurmDock3Oracle"
     shared_work_dir: str
-    num_array_tasks: int = Field(gt=0)
+    num_array_tasks: int | None = Field(default=None, gt=0)
+    molecules_per_task: int | None = Field(default=None, gt=0)
     num_workers: int = Field(ge=1)
     max_parallel_tasks: int | None = Field(default=None, ge=1)
     poll_interval: float = Field(default=60.0, ge=60)
     max_wait: float | None = Field(default=21600.0, gt=0)
     sbatch_args: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_one_task_setting(self) -> "SlurmDock3OracleConfig":
+        """Require a fixed task count or a task size, not both."""
+        if (self.num_array_tasks is None) == (self.molecules_per_task is None):
+            raise ValueError("Give exactly one of num_array_tasks and molecules_per_task.")
+        return self
 
     def build(self) -> Oracle:
         """Build the Slurm-backed DOCK3 oracle lazily."""
@@ -432,6 +440,7 @@ class SlurmDock3OracleConfig(Dock3OracleConfig):
             warmup=self.warmup,
             shared_work_dir=self.shared_work_dir,
             num_array_tasks=self.num_array_tasks,
+            molecules_per_task=self.molecules_per_task,
             max_parallel_tasks=self.max_parallel_tasks,
             poll_interval=self.poll_interval,
             max_wait=self.max_wait,

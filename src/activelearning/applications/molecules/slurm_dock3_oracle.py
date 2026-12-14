@@ -446,7 +446,9 @@ class SlurmDock3Oracle(Dock3Oracle):
     """Evaluate DOCK3 query chunks through a blocking Slurm job array.
 
     ``num_workers`` is both the CPU request and local docking-pool size for
-    every array task. Result files on ``shared_work_dir`` are authoritative;
+    every array task. Give exactly one of ``num_array_tasks``, the same number
+    of tasks for every query, and ``molecules_per_task``, the most molecules a
+    task docks, from which each query's task count follows. Result files on ``shared_work_dir`` are authoritative;
     ``squeue`` only determines when missing results can no longer arrive.
     ``poll_interval`` must be at least 60 s. ``max_wait`` bounds the seconds
     spent waiting after submission, queue time included; when it expires the
@@ -465,8 +467,9 @@ class SlurmDock3Oracle(Dock3Oracle):
         pki_threshold: float,
         *,
         shared_work_dir: str | Path,
-        num_array_tasks: int,
         num_workers: int,
+        num_array_tasks: int | None = None,
+        molecules_per_task: int | None = None,
         fidelity_confidences: Optional[dict[int, float]] = None,
         dockenv_sh: str | Path | None = None,
         dock64_exe: str | Path | None = None,
@@ -483,7 +486,12 @@ class SlurmDock3Oracle(Dock3Oracle):
         sbatch_args: Sequence[str] = (),
     ) -> None:
         """Initialize the Slurm scheduler settings and local score converter."""
-        self._require_positive_int("num_array_tasks", num_array_tasks)
+        if (num_array_tasks is None) == (molecules_per_task is None):
+            raise ValueError("Give exactly one of num_array_tasks and molecules_per_task.")
+        if num_array_tasks is not None:
+            self._require_positive_int("num_array_tasks", num_array_tasks)
+        if molecules_per_task is not None:
+            self._require_positive_int("molecules_per_task", molecules_per_task)
         self._require_positive_int("num_workers", num_workers)
         if max_parallel_tasks is not None:
             self._require_positive_int("max_parallel_tasks", max_parallel_tasks)
@@ -517,6 +525,7 @@ class SlurmDock3Oracle(Dock3Oracle):
 
         self._shared_work_dir = work_dir
         self._num_array_tasks = num_array_tasks
+        self._molecules_per_task = molecules_per_task
         self._max_parallel_tasks = max_parallel_tasks
         self._poll_interval = float(poll_interval)
         self._max_wait = None if max_wait is None else float(max_wait)
@@ -554,6 +563,12 @@ class SlurmDock3Oracle(Dock3Oracle):
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ValueError(f"{name} must be positive, got {value!r}")
 
+    def _task_count(self, num_molecules: int) -> int:
+        """Return the number of array tasks to ask for."""
+        if self._molecules_per_task is None:
+            return self._num_array_tasks
+        return math.ceil(num_molecules / self._molecules_per_task)
+
     def query(self, candidates: Sequence[Candidate]) -> list[Observation]:
         """Submit one array and return observations in candidate order."""
         candidate_list = list(candidates)
@@ -567,7 +582,9 @@ class SlurmDock3Oracle(Dock3Oracle):
             )
             for index, candidate in enumerate(candidate_list)
         ]
-        chunks = _partition_candidates(task_candidates, self._num_array_tasks)
+        chunks = _partition_candidates(
+            task_candidates, self._task_count(len(task_candidates))
+        )
         query_id = uuid.uuid4().hex
         query_dir = self._shared_work_dir / query_id
         infrastructure_failure = True
