@@ -249,7 +249,7 @@ cp src/activelearning/applications/molecules/mc_dropout_minimol.py \
 export WANDB_NOTES="${DESALT_NOTE}K-LADDER arm ${ARM}, on Mila, WITHOUT DOCKING: one active-learning round training the S3-GFN policy against the greedy score g(min(pProp, peak of g)) of a frozen deterministic MiniMol surrogate (${MODEL}, config ${CONFIG_ID}, one pass, dropout off). log R = beta * log g with K=${K}, beta=${BETA}, floor ${LOG_SCORE_FLOOR}. ORACLE IS A STUB: ignore every y-derived number. Sampler seed and runtime seed are both ${SEED}."
 printf '%s\n' "${WANDB_NOTES}" > "${OUTPUT_DIR}/arm_description.txt"
 
-python scripts/run_with_sigterm_flush.py "${BASE_CONFIG}" "${OVERRIDES[@]}"
+python "${ENTRY:-scripts/run_with_sigterm_flush.py}" "${BASE_CONFIG}" "${OVERRIDES[@]}"
 
 # Similarity of the pool, within itself and to both training sets; the figures need these.
 python scripts/pool_diversity.py "${OUTPUT_DIR}"
