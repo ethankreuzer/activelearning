@@ -354,8 +354,14 @@ oracle:
     1: 1.0
   cxcalc_exe: /home/ethankrz/dock/cxcalc_fast
   ligbuild_timeout: 150
-  # The round's docks set the number of tasks: 20,000 docks are 10 tasks. A full task takes about 30 minutes whatever the round's size.
-  molecules_per_task: 2000
+  # The round's docks set the number of tasks: 20,000 docks are 20 tasks, 5,000
+  # are 5. Held at 1,000 so a task cannot outrun its 1 h limit: 48 workers x
+  # 3,600 s / ligbuild_timeout 150 s = 1,152 molecules is the worst case a task
+  # can finish in the hour, and a task killed at the limit loses its molecules
+  # for the whole run, not just the round (the selector excludes everything
+  # attempted, docked or not). Measured 250 molecules in 3.5-8.5 min on 48 CPUs,
+  # so a 1,000-molecule task is 14-34 min typical.
+  molecules_per_task: 1000
   # Also each task's --cpus-per-task.
   num_workers: 48
   # Must be visible to every node.
@@ -363,13 +369,16 @@ oracle:
   poll_interval: 60.0
   # Seconds from submission, queue time included. When it expires the array is
   # cancelled and the round goes on without its unfinished docks.
-  max_wait: 14400.0
+  max_wait: 21600.0
   sbatch_args:
-    - --account=def-mailhoto_cpu
+    - --account=def-yvesbrun_cpu
     - --nodes=1
     - --ntasks=1
     - --mem=64G
     - --time=01:00:00
+    # Node failure or preemption retries the task instead of losing its
+    # molecules for the run. Slurm does NOT requeue on TIMEOUT.
+    - --requeue
   # The fitted hit-rate paths below are relative to the repository root.
   hitrate_params: ampc_hitrate_fits/fitted_params.json
   score_pprop_table: ampc_hitrate_fits/data/ampc_full_scores_1p7b.df

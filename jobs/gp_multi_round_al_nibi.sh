@@ -30,9 +30,9 @@
 #SBATCH --gpus=h100:1
 #SBATCH --cpus-per-task=24
 #SBATCH --mem=80G
-#SBATCH --time=48:00:00
+#SBATCH --time=3-00:00:00
 #SBATCH --job-name=gp_multi_round_al
-#SBATCH --account=def-alexhg_gpu
+#SBATCH --account=def-mailhoto_gpu
 #SBATCH --output=slurm_logs/gp_multi_round_al_%j.out
 #SBATCH --error=slurm_logs/gp_multi_round_al_%j.err
 set -euo pipefail
