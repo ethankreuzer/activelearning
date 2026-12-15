@@ -6,11 +6,15 @@ selector splits the round in two:
 
 1. Diverse greedy (``diverse_fraction`` of the docks). Walk down the ranking and take each
    molecule unless its similarity to one already taken is at or above ``similarity_limit``.
-2. Stratified (the rest). Below the lowest predicted pProp taken in step 1, cut the pool into
-   bands of predicted pProp and draw the same number at random from each.
+2. Stratified (the rest). Below the lowest predicted value taken in step 1, cut the pool into
+   bands of predicted value and draw the same number at random from each.
 
 Because the draws within a band are uniform, the hit rate of a band's docked molecules estimates
 the hit rate of the whole band, including the hits the surrogate missed.
+
+The banding value is whatever the acquisition's ``predicted_value()`` returns, so its scale, and
+with it the band edges, differ by surrogate: pProp for the MiniMol UCB, the GP posterior mean for
+the BoTorch acquisitions.
 """
 
 from __future__ import annotations
@@ -34,9 +38,9 @@ DIVERSE, FILL, ALREADY_QUERIED = "diverse", "fill", "already_queried"
 
 
 class DiverseStratifiedSelector(Selector):
-    """Diverse greedy picks plus a random sample from bands of lower predicted pProp.
+    """Diverse greedy picks plus a random sample from bands of lower predicted value.
 
-    Needs an acquisition with ``predicted_pprop(candidates)`` and candidates whose ``x`` is a
+    Needs an acquisition with ``predicted_value(candidates)`` and candidates whose ``x`` is a
     SMILES string. Every candidate must cost the same.
 
     If a band holds fewer molecules than its share, the other bands take up the difference. Docks
@@ -51,9 +55,9 @@ class DiverseStratifiedSelector(Selector):
         Tanimoto similarity (Morgan radius 2, 2,048 bits) at which a molecule counts as a
         near-copy of one already picked this round, in ``(0, 1]``. Earlier rounds are not compared.
     band_edges : Sequence[float]
-        Increasing lower edges of the bands, in predicted pProp. Each band ends at the next edge
-        and the last at the diverse part's lowest pick, which also cuts short any band it falls
-        in. Molecules below the first edge are not sampled.
+        Increasing lower edges of the bands, on the acquisition's predicted-value scale. Each
+        band ends at the next edge and the last at the diverse part's lowest pick, which also
+        cuts short any band it falls in. Molecules below the first edge are not sampled.
     seed : int
         Seed of the band draws. Each round draws differently, and a continued run draws the same.
     skip_observed : bool
@@ -97,25 +101,25 @@ class DiverseStratifiedSelector(Selector):
         ValueError
             If the acquisition, costs or budget are missing, or the costs are not all equal.
         TypeError
-            If the acquisition cannot predict pProp.
+            If the acquisition cannot predict a value to band by.
         """
         self._clear_selection_scores()
         if acquisition is None or cost_fn is None or round_budget is None:
             raise ValueError(
                 "DiverseStratifiedSelector needs an acquisition, a cost function and a budget."
             )
-        if not callable(getattr(acquisition, "predicted_pprop", None)):
+        if not callable(getattr(acquisition, "predicted_value", None)):
             raise TypeError(
-                "DiverseStratifiedSelector needs an acquisition with predicted_pprop(); got "
+                "DiverseStratifiedSelector needs an acquisition with predicted_value(); got "
                 f"{type(acquisition).__name__}."
             )
         if not candidates:
             return []
         docks = _affordable(list(cost_fn(candidates)), round_budget)
         scores = np.asarray(acquisition.score(candidates), dtype=float)
-        pprop = np.asarray(acquisition.predicted_pprop(candidates), dtype=float)
-        if not len(scores) == len(pprop) == len(candidates):
-            raise ValueError("Scores and predicted pProp must match the candidate pool.")
+        values = np.asarray(acquisition.predicted_value(candidates), dtype=float)
+        if not len(scores) == len(values) == len(candidates):
+            raise ValueError("Scores and predicted values must match the candidate pool.")
 
         excluded = (
             self._excluded_pool_indices(candidates, observations, attempted)
@@ -125,7 +129,7 @@ class DiverseStratifiedSelector(Selector):
         part = np.full(len(candidates), "", dtype=object)
         part[list(excluded)] = ALREADY_QUERIED
         # A molecule the surrogate could not featurize has no prediction to act on.
-        free = np.isfinite(pprop) & np.isfinite(scores) & (part == "")
+        free = np.isfinite(values) & np.isfinite(scores) & (part == "")
         ranked = np.argsort(-scores, kind="stable")
         ranked = ranked[free[ranked]]
         docks = min(docks, len(ranked))
@@ -136,7 +140,7 @@ class DiverseStratifiedSelector(Selector):
         if len(picks):
             # A fresh stream per round that a continued run reproduces.
             rng = np.random.default_rng([self.seed, len(attempted or ())])
-            bands = self._bands(pprop, free & (part == ""), float(pprop[picks].min()))
+            bands = self._bands(values, free & (part == ""), float(values[picks].min()))
             counts = _share_out(docks - len(picks), [len(members) for _, members in bands])
             for (name, members), count in zip(bands, counts):
                 drawn = rng.choice(members, count, replace=False)
@@ -155,9 +159,9 @@ class DiverseStratifiedSelector(Selector):
             )
         if len(picks):
             _logger.info(
-                "Selected %d molecule(s): %d diverse down to predicted pProp %.3f, %d from bands, "
+                "Selected %d molecule(s): %d diverse down to predicted value %.3f, %d from bands, "
                 "%d to fill.",
-                len(selected), len(picks), pprop[picks].min(),
+                len(selected), len(picks), values[picks].min(),
                 len(selected) - len(picks) - missing, missing,
             )
         selected = [int(index) for index in selected]
@@ -167,7 +171,7 @@ class DiverseStratifiedSelector(Selector):
                 scores,
                 selected,
                 pool_columns={
-                    "predicted_pprop": tuple(float(value) for value in pprop),
+                    "predicted_value": tuple(float(value) for value in values),
                     "selection_part": tuple(part.tolist()),
                 },
             )
@@ -204,16 +208,16 @@ class DiverseStratifiedSelector(Selector):
         return ranked[np.asarray(list(picks), dtype=int)]
 
     def _bands(
-        self, pprop: np.ndarray, available: np.ndarray, cutoff: float
+        self, values: np.ndarray, available: np.ndarray, cutoff: float
     ) -> list[tuple[str, np.ndarray]]:
         """Return each band's name and the available pool positions in it."""
         bands = []
         for low, high in zip(self.band_edges, (*self.band_edges[1:], np.inf)):
             top = min(high, cutoff)
             if top > low:
-                name = f"pprop_{low:g}_to_{'cutoff' if cutoff < high else f'{high:g}'}"
+                name = f"band_{low:g}_to_{'cutoff' if cutoff < high else f'{high:g}'}"
                 bands.append(
-                    (name, np.flatnonzero(available & (pprop >= low) & (pprop < top)))
+                    (name, np.flatnonzero(available & (values >= low) & (values < top)))
                 )
         return bands
 

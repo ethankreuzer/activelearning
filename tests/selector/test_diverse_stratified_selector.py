@@ -29,11 +29,11 @@ class Predictions:
     def __init__(self, pprop):
         self.pprop = {c.x: p for c, p in zip(POOL, pprop, strict=True)}
 
-    def predicted_pprop(self, candidates):
+    def predicted_value(self, candidates):
         return [self.pprop[c.x] for c in candidates]
 
     def score(self, candidates, cost_weighting=None):
-        return [0.0 if np.isnan(p) else np.exp(p) for p in self.predicted_pprop(candidates)]
+        return [0.0 if np.isnan(p) else np.exp(p) for p in self.predicted_value(candidates)]
 
 
 @pytest.fixture
@@ -77,25 +77,25 @@ def test_the_rest_is_split_equally_between_bands_below_the_cutoff(predictions):
 
     assert len(picked) == len({c.x for c in picked}) == 40
     assert picked == [POOL[i] for i in scores.selected_indices]
-    pprop = scores.pool_columns["predicted_pprop"]
+    pprop = scores.pool_columns["predicted_value"]
     chosen = {}
     for i in scores.selected_indices:
         chosen.setdefault(scores.pool_columns["selection_part"][i], []).append(pprop[i])
     assert {name: len(values) for name, values in chosen.items()} == {
-        "diverse": 28, "pprop_1_to_2": 4, "pprop_2_to_3": 4, "pprop_3_to_cutoff": 4,
+        "diverse": 28, "band_1_to_2": 4, "band_2_to_3": 4, "band_3_to_cutoff": 4,
     }
     cutoff = min(chosen["diverse"])
     assert cutoff > 3
-    assert all(1 <= p < 2 for p in chosen["pprop_1_to_2"])
-    assert all(2 <= p < 3 for p in chosen["pprop_2_to_3"])
-    assert all(3 <= p < cutoff for p in chosen["pprop_3_to_cutoff"])
+    assert all(1 <= p < 2 for p in chosen["band_1_to_2"])
+    assert all(2 <= p < 3 for p in chosen["band_2_to_3"])
+    assert all(3 <= p < cutoff for p in chosen["band_3_to_cutoff"])
 
 
 def test_bands_above_the_cutoff_disappear(predictions):
     low = Predictions([p / 2 for p in predictions.pprop.values()])
     _, scores = _select(DiverseStratifiedSelector(similarity_limit=0.9), low, docks=40)
     assert set(scores.pool_columns["selection_part"]) == {
-        "", "diverse", "pprop_1_to_2", "pprop_2_to_cutoff",
+        "", "diverse", "band_1_to_2", "band_2_to_cutoff",
     }
 
 
@@ -120,7 +120,7 @@ def test_docks_the_limit_and_bands_cannot_place_go_to_the_best_left(predictions)
     picked, scores = _select(selector, predictions)
     assert len(picked) == 100
     parts = np.array(scores.pool_columns["selection_part"])
-    pprop = np.array(scores.pool_columns["predicted_pprop"])
+    pprop = np.array(scores.pool_columns["predicted_value"])
     assert pprop[parts == "fill"].min() > pprop[parts == ""].max()
 
 
@@ -136,7 +136,7 @@ def test_bad_inputs_are_refused(predictions):
     selector = DiverseStratifiedSelector()
     with pytest.raises(ValueError, match="one positive cost"):
         selector(POOL, predictions, lambda c: list(range(1, len(c) + 1)), 10.0)
-    with pytest.raises(TypeError, match="predicted_pprop"):
+    with pytest.raises(TypeError, match="predicted_value"):
         selector(POOL, object(), _unit, 10.0)
     assert selector([], predictions, _unit, 10.0) == []
 

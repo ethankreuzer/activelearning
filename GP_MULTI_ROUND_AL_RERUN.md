@@ -47,6 +47,13 @@ round of the loop, not just one stage.
   the old greedy runs could not produce at all, and it is worth having for the
   GP chapter independently of whether enrichment improves.
 
+### Seeds
+
+- **One seed per arm for now** (decided 2026-12-15). The lower seed variance
+  on the RTB, "."-blocked ladder is a single-round sampler result. It does not
+  by itself show that the closed loop (docks, then refit, then sampler)
+  stays stable across rounds, so revisit if the curves look noisy.
+
 ## What does NOT carry over from the MiniMol settings
 
 Two parameters of the MiniMol dock set are tied to MiniMol and must be reset.
@@ -147,20 +154,18 @@ particular, whose pool collapses onto near-copies when it collapses at all.
 
 ## Work needed before launch
 
-1. **`predicted_pprop` on the GIBBON acquisition.** `DiverseStratifiedSelector`
-   requires `acquisition.predicted_pprop(candidates)`
-   (`diverse_stratified_selector.py:107`), and only `mc_pprop_ucb.py` has it.
-   `QLowerBoundMaxValueEntropy` has no such method, so **the selector cannot be
-   pointed at a GP run today**. The GP posterior mean is already computed for
-   every pool row (it is the `gp_mean` column of `scored_samples.csv`), so this
-   is a wiring job, not new modelling.
-   - Worth doing as part of it: the name. The selector and its logs say
-     "pProp" throughout, but the quantity it needs is just *the surrogate's
-     predicted value of the objective*. A rename to `predicted_value` (with
-     `predicted_pprop` kept as an alias on the UCB acquisition) would stop the
-     GP run's logs and its `scored_samples.csv` column from claiming a pProp
-     that does not exist. Decide this before the run, not after: the column
-     name lands in every round's artifacts.
+1. ~~**`predicted_value` on the GIBBON acquisition.**~~ **Done (2026-12-15).**
+   `BoTorchAcquisitionBase.predicted_value()` returns the posterior mean for
+   every candidate, chunked by `score_chunk_size`, so every BoTorch
+   acquisition including `QLowerBoundMaxValueEntropy` now has it and the
+   selector can be pointed at a GP run. `predicted_pprop` was renamed to
+   `predicted_value` throughout, with no alias kept: the MiniMol acquisition's
+   method, the selector's check, and the `predicted_value` column of
+   `scored_samples.csv`, whose band names are now `band_<low>_to_<high>`
+   rather than `pprop_...`. **Old MiniMol run artifacts keep the old column
+   and band names**, so any analysis script reading both must handle the two.
+   A real GIBBON fit gives rank correlation 0.47 between score and predicted
+   value, which is why the score could not be banded by directly.
 2. **Selector config in the GP run's YAML** — `type: DiverseStratifiedSelector`
    with the fields above, replacing `CostAware`.
 3. **Band edges**, per the open choice above: a short script over a round-0

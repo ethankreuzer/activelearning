@@ -1642,3 +1642,57 @@ class TestPublicScoreEncoded:
         """A zero chunk would score nothing and report it as a result."""
         with pytest.raises(ValueError, match="chunk_size must be positive"):
             StubAnalytic().score_encoded(torch.zeros((2, 2)), chunk_size=0)
+
+
+# ===================================================================
+# predicted_value — the banding value DiverseStratifiedSelector reads
+# ===================================================================
+
+
+class TestPredictedValue:
+    """Verify the posterior mean the stratified selector bands candidates by."""
+
+    def test_matches_the_surrogate_posterior_mean(
+        self,
+        fitted_surrogate: BoTorchGPSurrogate,
+        single_fidelity_observations: list[Observation],
+        candidates: list[Candidate],
+    ) -> None:
+        """The value is the surrogate's own posterior mean, not the acquisition score."""
+        acq = StubAnalytic()
+        acq.update(fitted_surrogate, single_fidelity_observations)
+
+        values = acq.predicted_value(candidates)
+
+        assert values == pytest.approx(fitted_surrogate.predict(candidates)["mean"])
+
+    def test_chunking_does_not_change_the_values(
+        self,
+        fitted_surrogate: BoTorchGPSurrogate,
+        single_fidelity_observations: list[Observation],
+        candidates: list[Candidate],
+    ) -> None:
+        """A chunked acquisition predicts what an unchunked one does, in pool order."""
+        whole = StubAnalytic()
+        chunked = StubAnalytic(score_chunk_size=2)
+        for acq in (whole, chunked):
+            acq.update(fitted_surrogate, single_fidelity_observations)
+
+        assert chunked.predicted_value(candidates) == pytest.approx(
+            whole.predicted_value(candidates)
+        )
+
+    def test_empty_pool(
+        self,
+        fitted_surrogate: BoTorchGPSurrogate,
+        single_fidelity_observations: list[Observation],
+    ) -> None:
+        acq = StubAnalytic()
+        acq.update(fitted_surrogate, single_fidelity_observations)
+
+        assert acq.predicted_value([]) == []
+
+    def test_raises_before_update(self, candidates: list[Candidate]) -> None:
+        """Without a surrogate there is nothing to band by, so this is an error."""
+        with pytest.raises(RuntimeError, match="no surrogate yet"):
+            StubAnalytic().predicted_value(candidates)

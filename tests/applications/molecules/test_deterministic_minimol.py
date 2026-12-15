@@ -94,7 +94,7 @@ def test_training_reward_and_pool_score_agree():
     expected[2] = 0.0
     assert values == pytest.approx(expected, rel=1e-5)
     assert logs[2] == -math.inf
-    np.testing.assert_allclose(acquisition.predicted_pprop(candidates), EXPECTED, rtol=1e-6)
+    np.testing.assert_allclose(acquisition.predicted_value(candidates), EXPECTED, rtol=1e-6)
 
 
 def test_pass_counts_are_refused():

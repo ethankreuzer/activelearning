@@ -377,6 +377,62 @@ class BoTorchAcquisitionBase(Acquisition, ABC):
             return raw_scores
         return cost_weighting(raw_scores, cand_list)
 
+    def predicted_value(self, candidates: Iterable[Candidate]) -> list[float]:
+        """Return each candidate's posterior mean under the fitted surrogate.
+
+        The acquisition score says how informative a candidate is, which for an
+        entropy acquisition is not monotone in the predicted objective, so it
+        cannot be used to band candidates by predicted value.
+        :class:`~activelearning.selector.diverse_stratified_selector.DiverseStratifiedSelector`
+        bands by this instead. The value is the posterior mean on the model's
+        own output scale, whatever ``maximize`` is, so band edges for a
+        minimized objective are on that scale too.
+
+        Candidates are encoded and evaluated in ``score_chunk_size`` chunks
+        when one is configured, matching :meth:`score`.
+
+        Parameters
+        ----------
+        candidates : Iterable[Candidate]
+            Candidates to predict.
+
+        Returns
+        -------
+        result : list[float]
+            Posterior means in the order of the input candidates.
+
+        Raises
+        ------
+        RuntimeError
+            If the acquisition has no surrogate yet, so there is nothing to
+            predict with.
+        """
+        cand_list = list(candidates)
+        if not cand_list:
+            return []
+        if self._botorch_surrogate is None:
+            raise RuntimeError(
+                f"{type(self).__name__} has no surrogate yet, so it cannot predict a value "
+                "to band by. Call update() after fitting the surrogate."
+            )
+        model = self._botorch_surrogate.get_model()
+        model.eval()
+        size = self._score_chunk_size or len(cand_list)
+        means: list[float] = []
+        for start in range(0, len(cand_list), size):
+            chunk = cand_list[start : start + size]
+            X = self._botorch_surrogate.encode_candidates(chunk)
+            with torch.no_grad():
+                mean = model.posterior(X).mean
+            means.extend(mean.detach().cpu().reshape(-1).tolist())
+            del X, mean
+        if len(means) != len(cand_list):
+            raise RuntimeError(
+                f"{type(self).__name__} predicted {len(means)} value(s) for "
+                f"{len(cand_list)} candidate(s); the surrogate is not single-output."
+            )
+        return means
+
     def score_encoded(
         self,
         features: torch.Tensor,

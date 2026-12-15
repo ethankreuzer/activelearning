@@ -30,10 +30,10 @@ for name in ("K1000_s42_steps5000_nodot-rtb-logz-8", "K1000_s43_steps5000_nodot-
 
 
 class Predictions:
-    def predicted_pprop(self, candidates):
+    def predicted_value(self, candidates):
         return [pprop_of[c.x] for c in candidates]
 
-    score = predicted_pprop  # the real score rises with pProp, so the ranking is the same
+    score = predicted_value  # the real score rises with pProp, so the ranking is the same
 
 
 config = yaml.safe_load((REPO / "config/ampc/refit_minimol_al.yaml").read_text())["selector"]
@@ -44,7 +44,7 @@ started = time.time()
 picked = selector(pool, Predictions(), lambda c: [1.0] * len(c), float(docks), [], [])
 print(f"{len(picked)} of {len(pool)} picked in {time.time() - started:.0f} s")
 columns = selector.drain_selection_scores().pool_columns
-parts, pprop = np.array(columns["selection_part"]), np.array(columns["predicted_pprop"])
+parts, pprop = np.array(columns["selection_part"]), np.array(columns["predicted_value"])
 print(Counter(parts.tolist()))
 best = pprop[parts == "diverse"]
 print("diverse: lowest", best.min(), "mean", best.mean(), ">=4", (best >= 4).sum(), ">=5", (best >= 5).sum())

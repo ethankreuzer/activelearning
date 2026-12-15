@@ -99,8 +99,12 @@ class MCDropoutPPropUCB(Acquisition):
         values = self._combine(mean, std)
         return values if cost_weighting is None else cost_weighting(values, cand_list)
 
-    def predicted_pprop(self, candidates: Iterable[Candidate]) -> list[float]:
-        """Return each molecule's mean predicted pProp; ``nan`` if it was rejected."""
+    def predicted_value(self, candidates: Iterable[Candidate]) -> list[float]:
+        """Return each molecule's mean predicted pProp; ``nan`` if it was rejected.
+
+        This is the value ``DiverseStratifiedSelector`` bands by. On this surrogate it is
+        pProp, so its band edges are on the pProp scale.
+        """
         smiles = [str(c.x) for c in candidates]
         if not smiles:
             return []
