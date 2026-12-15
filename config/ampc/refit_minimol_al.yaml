@@ -77,8 +77,11 @@ sampler:
   desalt_largest_fragment: true
   # No salt or counter-ion tails: the policy otherwise hides low scorers behind them.
   block_fragment_separator: true
-  max_generation_attempts: 1000000
-  min_pool_size: 10000
+  # Aim for the full 200k pool, but stop attempting at 500k and carry forward
+  # whatever was generated: a floor of 1 never fails the round for being short.
+  # A capped round still logs its duplicate and invalid counts as a warning.
+  max_generation_attempts: 500000
+  min_pool_size: 1
   pool_log_path: outputs/ampc/refit_minimol_al/${run_name}/generated_pool_round_{round}.csv
   reject_log_path: outputs/ampc/refit_minimol_al/${run_name}/rejects_round_{round}.csv
   generation_summary_path: outputs/ampc/refit_minimol_al/${run_name}/generation_summary_round_{round}.json
@@ -139,12 +142,14 @@ oracle:
   pki_threshold: 6.5
 
 budget:
-  # The two-round test; the job script sets all three for a real run.
-  available_budget: 2000.0
-  max_rounds: 2
+  # 20,000 docks a round at cost 1.0, for 15 rounds: the archive goes 20k -> 320k.
+  # A round whose pool is smaller than its budget docks the whole pool instead;
+  # the budget is a ceiling, not a quota.
+  available_budget: 300000.0
+  max_rounds: 15
   schedule:
     type: constant
-    value: 1000.0
+    value: 20000.0
 
 # Starting the same run again continues it; see src/activelearning/round_checkpoint.py.
 checkpoint:
