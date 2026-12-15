@@ -34,7 +34,6 @@ from activelearning.sampler.reward_calibration import (
     RewardScale,
     derive_reward_scale,
     load_prior_smiles,
-    log_scores_from_values,
 )
 from activelearning.sampler.reward_transform import (
     RewardTransform,
@@ -835,7 +834,7 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
                 settings.prior_set_path,
             )
         started = time.perf_counter()
-        values, log_scores = _acquisition_values_and_logs(
+        _, log_scores = _acquisition_values_and_logs(
             acquisition, self._prior_candidates, cost_fn=cost_fn
         )
         # Before the scale is derived, so a prior that cannot be calibrated on
@@ -845,8 +844,15 @@ class S3GFNSampler(S3GFNLoggingMixin, Sampler):
             log_scores,
             column=getattr(acquisition, "log_score_column", "log_acquisition"),
         )
+        # The acquisition's own log scores, NOT the logarithm of its values.
+        # With log_space=true and log_output=false, GIBBON returns the
+        # information gain on the value scale, where most of a prior sample
+        # underflows to exactly 0, and supplies the log-space scores alongside
+        # precisely so the calibration does not have to re-log the zeros. Taking
+        # log_scores_from_values(values) here made over half the PLL prior -inf
+        # at round 2 and killed the run; the scores themselves were finite.
         scale = derive_reward_scale(
-            log_scores_from_values(values),
+            log_scores,
             settings.k,
             floor_percentile=settings.floor_percentile,
         )
