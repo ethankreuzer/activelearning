@@ -1,0 +1,459 @@
+# THE VARIATIONAL ARMS (ELBO and PLL) OF THE GP ACTIVE-LEARNING RERUN. See
+# GP_MULTI_ROUND_AL_RERUN.md, which is the decision record; launch with
+# jobs/gp_multi_round_al_nibi.sh elbo|pll <run_name> [rounds docks].
+#
+# ONE FILE, TWO ARMS: the job script sets
+# surrogate.training_params.variational_objective to VariationalELBO or
+# PredictiveLogLikelihood. Nothing else differs between them, exactly as in the
+# K ladder (jobs/k_ladder_mila.sh).
+#
+# Derived from config/ampc/gp_multi_round_al_exact.yaml, and through it from
+# config/ampc/subset_fixed_gp.yaml, which ran the SUPERSEDED exact-GP version of
+# this experiment. What changed, and why, is in the rerun doc:
+# RTB in place of VarGrad, "." blocked, K = 300 in place of 250, diverse greedy
+# dock selection in place of top-k, and a 200k pool. The surrogate, its
+# training-subset selector and the acquisition are UNCHANGED from that run, so
+# every provenance note below still describes what is fitted here.
+#
+# Single-fidelity active learning: a sparse variational GP (1,024 inducing
+# points) on fine-tuned MiniMol AmpC representations, refitted each round on the
+# WHOLE growing archive, with an S3-GFN policy trained against its acquisition.
+# Unlike the exact GP there is no size ceiling here -- variational GPs fit at
+# 300,000 rows -- so there is no training-subset selector and no phase change.
+#
+# The dataset is the archive, and it STARTS AS THE 20,000-MOLECULE
+# data/ampc_svgpscale_20000.csv -- the set these surrogates were fit on
+# (variational_gp_sweep n20000_{elbo,pll}_on_s10000) -- not the 10M library. It
+# holds all 116 hits (pProp >= 5) of the 10M library, so the run starts with
+# every hit already in hand and the loop is asked to find the neighbourhood
+# around them. Each round the archive gains that round's docked molecules and
+# THE GP REFITS ON ALL OF IT: there is no training-subset selector here, which
+# is the main structural difference from the exact arm.
+#
+# Prerequisites: those of s3gfn_minimol_ampc_variational_single_fidelity.yaml,
+# plus the 10M feature store below and its SMILES list (one SMILES per line, in
+# the row order of data/10M_unif_random_subset.csv).
+
+# Label for this run: both the W&B run name and the output directory, so the
+# two always agree. Required, so a run can never land in another run's
+# directory by forgetting it; the job script passes it.
+run_name: ???
+
+runtime:
+  device: cuda
+  # The chosen surrogate is fitted in float32: with one shared lengthscale its
+  # L-BFGS-B fit converges there (60 s on a balanced 25k set), unlike the
+  # ARD default, which falsely converged in float32.
+  precision: 32
+  seed: 42
+
+dataset:
+  type: ListDataset
+  initial_data:
+    path: data/ampc_svgpscale_20000.csv
+    x_columns: SMILE
+    y_column: y
+    fidelity_column: fidelity
+
+surrogate:
+  type: VariationalGPSurrogate
+  encoder:
+    # Rows are looked up by SMILES, so any subset of the 10M is served from the
+    # store; molecules outside it are encoded live and NOT kept in it. (The
+    # features each GP fit trains on are not saved separately here, unlike the
+    # exact arm's subset_dir.) Nothing the
+    # policy samples while training is worth persisting: that is ~240,000
+    # molecules a round against ~1,700 rows of cross-round reuse, because a
+    # GFlowNet samples novel structures rather than revisiting last round's.
+    # Re-encoding the few thousand that do come back -- the docked acquisitions
+    # once they are in the archive, and the held-out set -- costs a couple of
+    # minutes a round, which is the cheaper side of the trade.
+    type: FeatureStoreFixedEncoder
+    store_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.npy
+    smiles_path: cache/ampc/s3gfn_minimol_ampc_fingerprints.smiles.txt
+    inner:
+      type: MiniMolAmpcSmilesFixedEncoder
+      checkpoint_path: minimol_ampc_encoder/model/final.pt
+      package_path: minimol_ampc_encoder
+      device: cuda
+      batch_size: 64
+      # 10-12% of a round's generated molecules repeat (train/unique_rate 0.88
+      # -0.90) and the repeats arrive close together, so a bounded cache catches
+      # most of them. The value the reward-shape arms ran with.
+      cache_size: 4096
+    # The prior sample the reward calibration rescores every round. Only 32 of its
+    # 83,811 molecules are in the 10M store above, so without this each round would
+    # encode ~84k molecules live. Pre-encoded with the same encoder; the manifest
+    # records a hash of the ordered SMILES list, which scripts/write_prior_smiles.py
+    # --features checks. Consulted after the 10M store and before live encoding.
+    extra_stores:
+      - store_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.npy
+        smiles_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.smiles.txt
+      # The validation set (diagnostics.held_out_sets). It is disjoint from the
+      # 10M store by construction, so without this each round would encode all
+      # ~231k molecules live. Same encoder, same manifest hash check as above.
+      - store_path: cache/ampc/exact_dkl_top_n/ampc_val_screen_232k.npy
+        smiles_path: cache/ampc/exact_dkl_top_n/ampc_val_screen_232k.smiles.txt
+  training_params:
+    # THE ONE SETTING THAT DOES NOT HOLD STILL AS THE ARCHIVE GROWS, AND THE ONE
+    # TO WATCH. The schema takes `epochs`, not a step budget, and a round's
+    # optimizer steps are epochs x ceil(archive / batch_size). At the 20,000-row
+    # start that makes 2,000 epochs x 5 = 10,000 steps, which reproduces the
+    # chosen fit (n20000_*_on_s10000, 10,064 steps) exactly. By round 15 the
+    # archive is ~320,000 rows, so the SAME 2,000 epochs is ~158,000 steps: a
+    # far longer fit, in wall clock and in optimization, than round 1's.
+    #
+    # Holding the step count flat instead would mean 0.13 epochs at round 15,
+    # which underfits a 16x larger training set, so growth is the lesser of the
+    # two. It is not free: time the first two rounds' fits before trusting the
+    # 15-round wall clock, and if it bites, lower `epochs` for the whole run
+    # rather than per round -- the loop reads one config for every round.
+    epochs: 2000
+    lr: 3.0e-3
+    batch_size: 4096
+    lr_schedule: cosine
+    lr_min: 1.0e-4
+    # SET PER ARM BY THE JOB SCRIPT: VariationalELBO or PredictiveLogLikelihood.
+    # The two differ in how they allocate posterior variance, which is the whole
+    # point of running both; see activelearning.surrogate.objectives.
+    variational_objective: VariationalELBO
+  num_inducing: 1024
+  inducing_init: random
+  inducing_init_seed: 0
+  # One lengthscale shared by all 512 features, as in every arm of the ladder.
+  ard: false
+  lengthscale_prior: true
+  noise_prior: true
+  scale_inputs: true
+  # Pinned at the 10M library mean, NOT learned, for the same round-to-round
+  # stability reason as the exact arm: a learned mean climbs every round as the
+  # archive gains hits and inflates predictions for unseen molecules.
+  prior_mean: 0.0042864189360438442  # Mean y of data/10M_unif_random_subset.csv.
+  standardize_outputs: true
+
+acquisition:
+  # Single-fidelity GIBBON (lower-bound MES) on the VALUE scale, as the
+  # reward-shape arms use it. Most BoTorch GIBBON values underflow to exactly 0
+  # at this scale (see diagnostics/mes_gibbon), so log_space computes the
+  # information gain in log space and never underflows, while log_output=false
+  # returns it as a value.
+  #
+  # The pair is coupled to sampler.reward_transform: `power` takes the
+  # logarithm itself, so log_output=true would take it twice and S3GFNSampler
+  # refuses the combination outright -- which is how job 24881396 died, after
+  # the transform was set to `power` without changing this.
+  type: QLowerBoundMaxValueEntropy
+  candidate_set_spec:
+    type: TrainDataCandidateSetSpec
+    # CAPPED, unlike the exact arm, whose training rows never exceed 40,000.
+    # This archive reaches ~320,000, and the max-value support is sampled from
+    # the training rows, so without a cap the support would grow with it.
+    # 100,000 is the ladder's value for these two surrogates.
+    max_support_size: 100000
+    fallback_size: 50000
+    seed: 42
+  num_mv_samples: 10
+  # 256, the ladder's value for the variational arms. A variational posterior
+  # conditions on 1,024 inducing points rather than on every training row, so
+  # the exact arm's reason for 64 does not apply.
+  score_chunk_size: 256
+  maximize: true
+  log_space: true
+  log_output: false
+
+sampler:
+  type: S3GFNSampler
+  # Generate up to a 200k-candidate pool per round, as the MiniMol AL run does;
+  # the round budget below picks how many of them are docked. The ladder's 100k
+  # pools took ~105,000 attempts at a healthy K, so 200k is well inside the cap.
+  n_samples: 200000
+  fidelities: [1]
+  model_name_or_path: ibm-research/GP-MoLFormer-Uniq
+  tokenizer_name_or_path: ibm-research/MoLFormer-XL-both-10pct
+  trust_remote_code: true
+  performance_mode: optimized
+  max_length: 80
+  batch_size: 64  # Adjust depending on VRAM availability
+  replay_batch_size: 64  # Adjust depending on VRAM availability
+  generation_batch_size: 128  # Adjust depending on VRAM availability
+  n_train_steps: 5000  # The real run's; the two-round test trained 2,500.
+  num_warmup_steps: 10
+  # EVERY reward and loss setting below is set explicitly, never left to a
+  # schema default, because the defaults are not what this study uses: `loss`
+  # defaults to rtb, `reward_transform` to exponential and `beta` to 50. The
+  # reward-shape arms got their real values from `sampler.*` overrides in
+  # jobs/reward_shape_nibi.sh, so their YAML never described the run. This one
+  # does, and the validated config (every field, defaults included) is logged
+  # to W&B under `effective.*` so a run in the table always states what it ran.
+  #
+  # RTB, not VarGrad: the decided loss everywhere since the RTB/"."-blocked K
+  # ladder (GP_K_LADDER, 2026-12-14). RTB has an explicit log_z parameter, so
+  # each round starts it from the prior sample's log E[R] plus
+  # reward_calibration.log_z_offset rather than estimating it per batch.
+  loss: rtb
+  log_z_learning_rate: 0.01
+  # Acquisition scores are log information gains (see log_output flag above),
+  # so log R = beta * log(IG), gives R proportional to IG**beta; `power` takes
+  # the logarithm itself, which is why the acquisition stays on the value
+  # scale.
+  reward_transform: power
+  # beta AND THE FLOOR ARE DERIVED EVERY ROUND, NOT SET HERE. Each round, after the
+  # surrogate is refit and the acquisition updated and before the policy trains,
+  # the fixed 83,811-molecule GP-MoLFormer prior sample is rescored and
+  #
+  #   beta = ln(K) / (p99 - median)   of its log-GIBBON scores
+  #   floor = 5th percentile of the same scores
+  #
+  # so K -- the reward ratio between a 99th-percentile and a median prior
+  # molecule -- stays constant while the refit surrogate's score spread moves.
+  # A fixed beta does not: K_eff = exp(beta * spread), so a 20% wider spread turns
+  # K = 300 into ~939. The floor is still a fixed number WITHIN a round (a
+  # molecule's reward depends on that molecule alone), it just follows the
+  # surrogate between rounds. `beta` and `log_score_floor` must NOT be set
+  # alongside this block; the config is refused if they are.
+  #
+  # K = 300 FOR ALL THREE SURROGATES, from the RTB, "."-blocked ladder
+  # (2026-12-15). For ExactGP it is the best arm outright. The earlier
+  # per-surrogate values (ExactGP 250, ELBO 300, PLL 100) came from the VarGrad
+  # ladder and do NOT transfer: they predate both RTB and the "." block.
+  #
+  # The prior sample is the same file the K ladder was derived on (same molecules,
+  # same order). It is gitignored, so it must exist on the machine running this:
+  # generate it with scripts/write_prior_smiles.py. Its features are pre-encoded
+  # (see surrogate.encoder.extra_stores) so rescoring it costs ~90 s a round
+  # instead of live-encoding 84k molecules.
+  reward_calibration:
+    k: 300
+    prior_set_path: cache/ampc/exact_dkl_top_n/gp_molformer_set.smiles.txt
+    floor_percentile: 5.0
+    # Start log_z 2 nats BELOW the prior set's estimate. Started too high, RTB
+    # can put probability on molecules that never end, which no loss term sees.
+    log_z_offset: -2.0
+  aux_coefficient: 0.001
+  sa_threshold: 4.0
+  # No salt or counter-ion tails: the policy otherwise hides low scorers behind
+  # them. Blocked at the token level, in sampling and in both likelihoods, so
+  # this is not a reject filter. Set with the ladder's LOSS=rtb BLOCK_DOT=1.
+  block_fragment_separator: true
+  # False, as every arm of the RTB ladder ran: with "." blocked there is no
+  # multi-fragment molecule left to desalt.
+  desalt_largest_fragment: false
+  # FINAL GENERATION STOPS AT 200k UNIQUE MOLECULES OR 500k ATTEMPTS, WHICHEVER
+  # COMES FIRST, and a capped round is ALWAYS carried forward: min_pool_size 1
+  # never fails a round for being short (decided 2026-12-15, as in
+  # config/ampc/refit_minimol_al.yaml). Collapse should cost a weak round, not
+  # the run. Before this, a round that hit the cap raised, discarding the ~70
+  # minutes of policy training and ending the run: three K-ladder arms did
+  # (ExactGP K=1000 x2, K=300 seed 45; the last had filled 57k). Healthy rounds
+  # need 150-200k attempts (outlier 452k), so 500k is a backstop, not a target.
+  # Hitting it is logged as sampler/s3gfn/generation/partial_pool=1 and in the
+  # round's generation summary; it means the policy is repeating itself. The
+  # realised pool size per round must be REPORTED, not assumed to be 200k.
+  max_generation_attempts: 500000
+  min_pool_size: 1
+  # Written the moment generation finishes, so a round that later dies in
+  # docking still leaves the 100k pool it produced and a reservoir sample of
+  # what it threw away. The reward-shape arms wrote both; this config did not
+  # until 2026-10-23.
+  pool_log_path: outputs/ampc/gp_multi_round_al/${run_name}/generated_pool_round_{round}.csv
+  reject_log_path: outputs/ampc/gp_multi_round_al/${run_name}/rejects_round_{round}.csv
+  # One small JSON a round: final-generation attempts, yield, invalid and
+  # duplicate rates, reject counts, training totals, beta and the floor. Also
+  # written when final generation fails, which leaves round_history.jsonl with
+  # nothing for the round; not written when training fails.
+  generation_summary_path: outputs/ampc/gp_multi_round_al/${run_name}/generation_summary_round_{round}.json
+  # Every molecule generated WHILE TRAINING, and the per-step series the
+  # eleven per-step figures are drawn from. Both exist because the policy is
+  # never checkpointed: the pool above is one snapshot taken after a round's
+  # training, the figures are PNGs, and neither can be regenerated once the
+  # run ends. 320,000 rows a round at 5,000 steps and a batch of 64 -- ~6 MB
+  # gzipped, against the ~366 MB a ten-round run already writes -- and ~5,000
+  # rows of per-step series, a few hundred KB, left uncompressed.
+  training_sample_log_path: outputs/ampc/gp_multi_round_al/${run_name}/training_samples_round_{round}.csv.gz
+  training_step_log_path: outputs/ampc/gp_multi_round_al/${run_name}/training_steps_round_{round}.csv
+  # The log GIBBON of all 83,811 prior molecules, one file a round: the
+  # distribution reward_calibration derived that round's beta and floor from.
+  # Written before training starts. Reading it needs no GPU or restored GP.
+  prior_score_log_path: outputs/ampc/gp_multi_round_al/${run_name}/artifacts/sampler/s3gfn/reward/calibration/round_{round}/prior_log_gibbon.csv.gz
+
+# Removes every candidate with SA >= sa_threshold from the 100k pool BEFORE the
+# selector runs, so whatever selection strategy is configured only ever sees
+# synthesizable molecules, and the docked set passes SA by construction. The
+# sampler's own pool_log_path CSV still holds the full 100k. Interpolated from
+# the sampler so training and selection cut at the same place. The number removed
+# each round is logged as active_learning/samples/filtered_out (and _rate).
+# Remove this block to select from the unfiltered pool.
+pool_filter:
+  sa_threshold: ${sampler.sa_threshold}
+
+selector:
+  # DIVERSE GREEDY ONLY, no stratified part (decided 2026-12-15;
+  # GP_MULTI_ROUND_AL_RERUN.md "Dock selection"). Walk the GIBBON ranking and
+  # take each molecule unless its Tanimoto similarity (Morgan radius 2, 2,048
+  # bits) to one already taken THIS ROUND is at or above similarity_limit.
+  #
+  # Why not the MiniMol run's 70/30 diverse-plus-stratified split: the MiniMol
+  # reward is the surrogate's own prediction, so its ranking is monotone in
+  # predicted value and greedy never labels anything the surrogate dislikes --
+  # the stratified 30% was what fixed that. GIBBON ranks by information gain
+  # instead (rank correlation 0.47 with predicted value), so greedy ALREADY
+  # reaches molecules the surrogate scores low. Stratification would also break
+  # outright here: the selector bands only what lies below the diverse part's
+  # lowest pick, and under a GIBBON ranking that cutoff sits near the pool's
+  # bottom, so every band would be empty and the stratified docks would fall
+  # through to `fill`, i.e. silently back to greedy
+  # (analyze_dock_selection/band_edges.py).
+  #
+  # THE SIMILARITY LIMIT IS THE ONLY THING BETWEEN THIS RUN AND PLAIN GREEDY.
+  # Check the first round's log line -- "Selected N molecule(s): M diverse down
+  # to predicted value ..." -- and if the diverse part fills without the limit
+  # ever biting, lower it.
+  type: DiverseStratifiedSelector
+  diverse_fraction: 1.0
+  similarity_limit: 0.7
+  # Never read at diverse_fraction 1.0: there are no bands. Left at the schema
+  # default rather than tuned. The measured per-surrogate quantile edges, if a
+  # later run reinstates stratification, are in the rerun doc.
+  band_edges: [1.0, 2.0, 3.0]
+  seed: ${runtime.seed}
+  # Never dock a molecule this run has already docked, whether or not the dock
+  # produced a score. Two leaks, both measured on the 10-round run
+  # sf-10round-5000dock-5000steps-seed42, which predates this check:
+  #   - 1,080 of ~50,000 docks (2.2%) re-docked a molecule the archive already
+  #     had a y for, 44 of them at y >= 0.66. The policy is rewarded for the
+  #     molecules it found, so it re-proposes them, and their high GP mean
+  #     keeps their acquisition high enough to re-enter the selection: the
+  #     repeats concentrate on the best molecules. Those rows also entered the
+  #     archive twice, where the GP's training-subset selector weighted them
+  #     twice.
+  #   - 4,117 docks (8.2%) failed, mostly dock64_no_pose_or_score. A failed
+  #     dock leaves no row in the archive, so nothing stopped the same molecule
+  #     being docked again in a later round for the same failure. The loop now
+  #     remembers every molecule it sent to the oracle, not just the ones that
+  #     came back with a score.
+  # Stated rather than left to the schema default, which is also true. Set this
+  # false to reproduce the pre-check behaviour.
+  skip_observed: true
+
+oracle:
+  # Each round is docked as ONE SLURM ARRAY of CPU jobs while this GPU job
+  # waits, as in the MiniMol AL run. The previous version of this experiment
+  # used the in-job Dock3Oracle, which cannot carry 5,000 docks a round in
+  # reasonable wall clock.
+  type: SlurmDock3Oracle
+  mol_repr: smiles
+  indock_template: /project/def-mailhoto/share/ampc_chemstep_dockfiles/dockfiles/INDOCK
+  dockfiles_dir: /project/def-mailhoto/share/ampc_chemstep_dockfiles/dockfiles/
+  dockenv_sh: /home/ethankrz/dock/dockenv_nibi.sh
+  # The 2022 build (md5 11c439078b58f861385412a82a28ddb8), which the AmpC grids
+  # were validated against. Do NOT switch to dock-3.8.0, the 2025 build.
+  dock64_exe: /project/def-mailhoto/soft/software/dock-3.8.0-2022/bin/dock64
+  fidelity_costs:
+    1: 1.0
+  fidelity_confidences:
+    1: 1.0
+  cxcalc_exe: /home/ethankrz/dock/cxcalc_fast
+  ligbuild_timeout: 150
+  # The round's docks set the number of tasks: 20,000 docks are 10 tasks. A full task takes about 30 minutes whatever the round's size.
+  molecules_per_task: 2000
+  # Also each task's --cpus-per-task.
+  num_workers: 48
+  # Must be visible to every node.
+  shared_work_dir: /scratch/ethankrz/activelearning/dock3_queries
+  poll_interval: 60.0
+  # Seconds from submission, queue time included. When it expires the array is
+  # cancelled and the round goes on without its unfinished docks.
+  max_wait: 14400.0
+  sbatch_args:
+    - --account=def-mailhoto_cpu
+    - --nodes=1
+    - --ntasks=1
+    - --mem=64G
+    - --time=01:00:00
+  # The fitted hit-rate paths below are relative to the repository root.
+  hitrate_params: ampc_hitrate_fits/fitted_params.json
+  score_pprop_table: ampc_hitrate_fits/data/ampc_full_scores_1p7b.df
+  hitrate_target: ampc
+  pki_threshold: 6.5
+
+budget:
+  # 20,000 DOCKS A ROUND, 15 ROUNDS (decided 2026-12-15), so the archive goes
+  # 20,000 -> about 320,000. Neither the dock count nor the round count is
+  # capped by the surrogate here: variational GPs fit at that size, and the
+  # exact GP's 40,000-row ceiling does not apply. Wall clock is handled by the
+  # parallel docking arrays, not by shrinking the round.
+  #
+  # ExactGP runs 5,000 x 10 instead, so the three arms are NOT comparable arm
+  # for arm; the chapter reads per-surrogate trends. At a matched 40,000-row
+  # archive, this arm's round 1 lines up with its round 5.
+  #
+  # The job script overrides all three; these are the real run's values.
+  available_budget: 300000.0
+  max_rounds: 15
+  schedule:
+    type: constant
+    value: 20000.0
+
+# Starting the same run again continues it; see src/activelearning/round_checkpoint.py.
+checkpoint:
+  dir: outputs/ampc/gp_multi_round_al/${run_name}/checkpoint
+  # One chunk, so one docking array, per round. A run that dies while docking
+  # docks that round again.
+  oracle_chunk_size: null
+
+logger:
+  type: MultiLogger
+  loggers:
+    - type: ConsoleLogger
+      project_name: single-fidelity-active-learning
+      run_name: ${run_name}
+    - type: WandbLogger
+      project_name: single-fidelity-active-learning
+      run_name: ${run_name}
+
+run_writer:
+  type: JSONLinesRunWriter
+  # One directory per run, named by the same label as the W&B run, so a rerun
+  # never writes into another run's artifacts or stage history.
+  output_dir: outputs/ampc/gp_multi_round_al/${run_name}
+  write_samples: true  # Enable this if you want to save the sampled molecules from the sampler.
+  # Per-round CSV of every sampled molecule with its acquisition score, next to
+  # artifacts/acquisition/general/round_NNNN/score_distribution.png.
+  write_sample_scores: true
+  write_config: true
+
+diagnostics:
+  # What fraction of each round's DOCKED molecules are valid and synthesizable.
+  # Nothing upstream records this: the sampler's validity_rate and
+  # synthesizable_rate are measured on TRAINING batches, and the 100k pool the
+  # selection is drawn from is filtered for canonicalization and duplication
+  # only -- never for synthesizability. So without this the run cannot say what
+  # share of the molecules it spent its whole budget docking a chemist could
+  # make. Logged under active_learning/docked/.
+  #
+  # Set to the sampler's sa_threshold (4.0) so the docked series and the
+  # training series cut at the same place and can be read against each other.
+  # validity_rate is expected to be 1.0, since the pool admits a candidate only
+  # after RDKit canonicalizes it; it is measured rather than assumed, because a
+  # reading below 1.0 means that filter regressed.
+  #
+  # Cost: one SA score per docked candidate, so 5,000 a round -- seconds
+  # against the ~2.3 hours the same round spends docking them.
+  docked_sa_threshold: 4.0
+
+  # The validation set: the GP is scored on this one fixed set every round, so
+  # its health can be compared across rounds. Metrics are logged under
+  # surrogate/eval_set/ampc_val_screen_232k/.
+  #
+  # 230,887 docked molecules drawn from the virtual screen, disjoint from the 10M
+  # library by construction (scripts/build_ampc_val_set.py).
+  #
+  # THESE METRICS ARE UNWEIGHTED. The set is stratified by pProp and the file's
+  # `weight` column undoes that, but the held-out loader does not read it. So the
+  # numbers describe this stratified sample, not the screen, and are not
+  # comparable with weighted results.
+  held_out_sets:
+    - name: ampc_val_screen_232k
+      path: data/ampc_val_screen_232k_labelled.csv
+      x_column: SMILES
+      y_column: y
