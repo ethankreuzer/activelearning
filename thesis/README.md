@@ -22,11 +22,12 @@ their older `fig3_*` numbering and are unchanged, as are the
 | `  5-1-reward-scale/` | 5.1 Reward scale: beta and the floor from K *(empty)* |
 | `  5-2-first-ladders/` | 5.2 First ladders: `plot_validity_vs_K.py` reads the arms on disk itself (all four surrogates, "." allowed) |
 | `  5-3-salts/` | 5.3 The policy avoids its reward by writing salts |
-| `  5-4-training-objective/` | 5.4: `5-4-1-the-gap/` (VarGrad against the target), `5-4-2-rtb-against-vargrad/`, `5-4-3-unfinished-and-log-z/` |
+| `  5-4-training-objective/` | 5.4: `5-4-1-rtb-against-vargrad/`, `5-4-2-unfinished-and-log-z/` |
 | `  5-5-k-neural-network/5-5-1-deterministic-minimol/` | 5.5.1 Deterministic arm, "." blocked (scripts, `arms.py` and `make_all.sh` here) |
 | `  5-5-k-neural-network/5-5-2-minimol-ucb/` | 5.5.2 UCB arm: `ladder/` (pProp-scale arms), `kappa-inert-generatively/` |
 | `  5-6-gaussian-process-arms/5-6-3-k-ladder/` | 5.6.3 GP K ladders: `rtb/` (corrected sampler), `vargrad-before/` (earlier reference, with `K_selection.md`); 5.6.1 and 5.6.2 *(empty)* |
 | `  5-7-limitations/`, `5-8-arms-carried-into-al/` | *(empty)* |
+| `  appendix/gap-vargrad-vs-target-unused/` | the VarGrad-against-target figure that was dropped from 5.4 |
 | `  appendix/minimol-y-scale-ladder/` | the discarded y-scale ladder (its PNGs are in `ch4-.../6_1_y_scale_sixteen_arms/`) |
 | `ch6-single-fidelity-active-learning/` | ch. 6 Single-Fidelity Active Learning: `6-1-hit-results/`, `6-2-training-dynamics/` *(empty)* |
 | `archive/` | superseded figure sets and chapter drafts, kept for reference |
