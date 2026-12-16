@@ -22,7 +22,7 @@ their older `fig3_*` numbering and are unchanged, as are the
 | `  5-1-reward-scale/` | 5.1 Reward scale: beta and the floor from K *(empty)* |
 | `  5-2-first-ladders/` | 5.2 First ladders: `plot_validity_vs_K.py` reads the arms on disk itself (all four surrogates, "." allowed) |
 | `  5-3-salts/` | 5.3 The policy avoids its reward by writing salts |
-| `  5-4-training-objective/` | 5.4 RTB against VarGrad, unfinished molecules and log Z |
+| `  5-4-training-objective/` | 5.4: `5-4-1-the-gap/` (VarGrad against the target), `5-4-2-rtb-against-vargrad/`, `5-4-3-unfinished-and-log-z/` |
 | `  5-5-k-neural-network/5-5-1-deterministic-minimol/` | 5.5.1 Deterministic arm, "." blocked (scripts, `arms.py` and `make_all.sh` here) |
 | `  5-5-k-neural-network/5-5-2-minimol-ucb/` | 5.5.2 UCB arm: `ladder/` (pProp-scale arms), `kappa-inert-generatively/` |
 | `  5-6-gaussian-process-arms/5-6-3-k-ladder/` | 5.6.3 GP K ladders: `rtb/` (corrected sampler), `vargrad-before/` (earlier reference, with `K_selection.md`); 5.6.1 and 5.6.2 *(empty)* |

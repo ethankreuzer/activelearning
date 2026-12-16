@@ -8,7 +8,7 @@ import csv
 
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from common import BLUE, GREEN, GREY, INK, ROOT, STYLE, arm, json, np, plt, pool_pprop, save
 
 params = json.loads((arm(1000, 42, "_nodot") / "arm_params.json").read_text())

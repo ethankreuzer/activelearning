@@ -8,7 +8,7 @@ import gzip
 
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from common import BLUE, GREEN, GREY, ORANGE, PINK, STYLE, arm, np, plt, save
 
 ESTIMATE, BIN, STEPS = -6.05, 100, 5000
