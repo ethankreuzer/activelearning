@@ -5,9 +5,13 @@
 #   bash jobs/submit_k_probe_nibi.sh            # print the six commands
 #   SUBMIT=1 bash jobs/submit_k_probe_nibi.sh   # submit them
 #
-# KS, SEEDS, DOCKS, MODEL change the grid, e.g. KS="300 500 1000" to add the middle rung
-# or DOCKS=2500 to halve the docking. An arm whose round has finished is skipped, so this
-# can be rerun after a failure; resubmitting an unfinished arm continues it.
+# KS, SEEDS, DOCKS, MODEL, TIME change the grid, e.g. KS="300 500 1000" to add the middle
+# rung or DOCKS=2500 to halve the docking. An arm whose round has finished is skipped, so
+# this can be rerun after a failure; resubmitting an unfinished arm continues it.
+#
+# ONE SBATCH PER ARM: six independent jobs, each on its own H100, queued separately and
+# running in parallel as the scheduler allows. Submit the first arm on its own and let it
+# get going -- it builds the ~5 GB graph cache in cache/minimol_refit/ that the rest reuse.
 #
 # WHY THIS EXISTS. The earlier pair (k300-smart47 at K = 300, test-smart47 at K = 1000)
 # docked 1,000 molecules on one seed each and gave 30.8% against 42.0% at pProp >= 3.5.
@@ -50,6 +54,10 @@ cd "${AL_REPO:-${HOME}/activelearning}"
 MODEL="${MODEL:-smart47}"
 DOCKS="${DOCKS:-5000}"
 ROUNDS=1
+# One round needs about 2-3 h (1.2 h of training, ~15 min generating the 200k pool, then the
+# docking array). jobs/refit_minimol_al_nibi.sh asks for 48 h because it is built for 15-round
+# runs; asking for that here only costs queue position, so override it on the sbatch line.
+TIME="${TIME:-8:00:00}"
 
 run() {
   echo "$*"
@@ -63,7 +71,7 @@ for k in ${KS:-300 1000}; do
       echo "skip ${name} (round finished)"
       continue
     fi
-    run sbatch "--job-name=kprobe_K${k}_s${seed}" jobs/refit_minimol_al_nibi.sh \
+    run sbatch "--job-name=kprobe_K${k}_s${seed}" "--time=${TIME}" jobs/refit_minimol_al_nibi.sh \
       "${name}" "${MODEL}" "${k}" "${ROUNDS}" "${DOCKS}" "runtime.seed=${seed}"
   done
 done
