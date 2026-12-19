@@ -18,11 +18,18 @@ their older `fig3_*` numbering and are unchanged, as are the
 | `  4-1-5-log-gibbon-distribution/` | 4.1.5 Ensuing log GIBBON distribution |
 | `  4-1-6-justifying-configurations/` | 4.1.6 Justifying the configurations |
 | `ch4-surrogate-model/4-2-mcdropout-minimol-ucb/` | 4.2 MC-dropout MiniMol UCB surrogate |
-| `ch5-single-fidelity-active-learning/` | ch. 5 Single-Fidelity Active Learning |
-| `  5-1-beta-calibration-k-ladder/` | 5.1 Beta calibration: the K ladder |
-| `  5-2-s3gfn-tuning/` | the salt shortcut, RTB against VarGrad, and log Z (`.tex` 5.3 and 5.4, "Calibrating the Generator") |
-| `  5-3-hit-results/` | 5.3 Hit results (`5-3-1-greedy-selection`, `5-3-2-diverse-sampling`) *(empty)* |
-| `  5-4-training-dynamics/` | 5.4 Analysis of training dynamics over rounds (`5-4-1-surrogate-model`, `5-4-2-s3gfn`) *(empty)* |
+| `ch5-calibrating-the-generator/` | ch. 5 Calibrating the Generator (`common.py`: paths and style shared by the S3-GFN figures) |
+| `  5-1-reward-scale/` | 5.1 Reward scale: beta and the floor from K *(empty)* |
+| `  5-2-first-ladders/` | 5.2 First ladders: `plot_validity_vs_K.py` reads the arms on disk itself (all four surrogates, "." allowed) |
+| `  5-3-salts/` | 5.3 The policy avoids its reward by writing salts |
+| `  5-4-training-objective/` | 5.4: `5-4-1-rtb-against-vargrad/`, `5-4-2-unfinished-and-log-z/` |
+| `  5-5-k-neural-network/5-5-1-deterministic-minimol/` | 5.5.1 Deterministic arm, "." blocked (scripts, `arms.py` and `make_all.sh` here) |
+| `  5-5-k-neural-network/5-5-2-minimol-ucb/` | 5.5.2 UCB arm: `ladder/` (pProp-scale arms), `kappa-inert-generatively/` |
+| `  5-6-gaussian-process-arms/5-6-3-k-ladder/` | 5.6.3 GP K ladders: `rtb/` (corrected sampler), `vargrad-before/` (earlier reference, with `K_selection.md`); 5.6.1 and 5.6.2 *(empty)* |
+| `  5-7-limitations/`, `5-8-arms-carried-into-al/` | *(empty)* |
+| `  appendix/gap-vargrad-vs-target-unused/` | the VarGrad-against-target figure that was dropped from 5.4 |
+| `  appendix/minimol-y-scale-ladder/` | the discarded y-scale ladder (its PNGs are in `ch4-.../6_1_y_scale_sixteen_arms/`) |
+| `ch6-single-fidelity-active-learning/` | ch. 6 Single-Fidelity Active Learning: `6-1-hit-results/`, `6-2-training-dynamics/` *(empty)* |
 | `archive/` | superseded figure sets and chapter drafts, kept for reference |
 
 ## Notes
@@ -38,8 +45,7 @@ their older `fig3_*` numbering and are unchanged, as are the
 - `4-2-mcdropout-minimol-ucb/` keeps its own internal numbering (`2_1_`, `6_1_`,
   `9_3_`, ...), which follows `THESIS_MINIMOL_UCB_OUTLINE.md` rather than the
   `.tex` — the `.tex` gives section 4.2 no subsections.
-- `5-1-beta-calibration-k-ladder/` holds the three arm families cited in the
-  `.tex` 5.1 TODO: `gp-arms/` (ExactGP / ELBO / PLL, with `K_selection.md`),
-  `minimol-y/` and `minimol-pprop/`. The ladder PNGs those last two draw are
-  committed under `4-2-mcdropout-minimol-ucb/6_1_y_scale_sixteen_arms/` and
-  `9_2_pprop_what_K_costs/`.
+- Every ladder family's `arms.py` holds absolute paths to `outputs/`, so a folder can move without breaking it;
+  the plot scripts import `arms` from their own folder and write next to themselves
+  (`MINIMOL_FIG_OUT` overrides this). `ch5-calibrating-the-generator/common.py` is imported by the scripts in
+  5-3 and 5-4.
