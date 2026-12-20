@@ -43,9 +43,18 @@
 # finished rounds is not the cost -- adding a finished round's observations back took 8.6 ms.
 # Against that, every job in the chain asks for TIME rather than days of wall clock.
 #
-# BEFORE A LONG CHAIN, SET checkpoint.oracle_chunk_size. With it unset a round that is killed
-# while docking repeats all of its docking (22 min in the run above). With it set, the answers
-# already received are kept and only the unanswered molecules are docked again.
+# SIZE TIME SO ROUNDS ARE RARELY CUT, RATHER THAN CHUNKING THE DOCKING. A round resumes only at
+# its stage boundaries: the proposal is saved once the policy has trained and the pool has been
+# generated, so a job killed during those 71 of the 104 minutes above loses them and the next job
+# redoes them. Docking, 22 of those minutes, is the only stage with finer granularity, through
+# checkpoint.oracle_chunk_size -- but each chunk is a SEPARATE Slurm array, submitted and waited
+# on in turn, because SlurmDock3Oracle.query submits one array per call with
+# ceil(n / molecules_per_task) tasks. Chunking buys crash granularity by giving up parallelism
+# and paying another CPU-queue wait per chunk: at 5,000 docks and molecules_per_task = 2,000,
+# leaving it null runs one array of three tasks at once, where oracle_chunk_size = 500 would run
+# ten arrays of one task in series. Leave it null unless a round docks tens of thousands of
+# molecules, and then keep it a multiple of molecules_per_task. The cheaper protection is a TIME
+# comfortably longer than one round, so that a kill is rare in the first place.
 #
 # DO NOT RUN TWO CHAINS FOR THE SAME RUN NAME. Two jobs sharing a checkpoint directory would
 # generate and dock the same round twice. A chain is serial by construction; two chains are not.
