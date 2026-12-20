@@ -73,8 +73,11 @@ JOBS="${JOBS:-5}"
 TIME="${TIME:-8:00:00}"
 DEPEND="${DEPEND:-afterany}"
 # The run name is the first argument of jobs/refit_minimol_al_nibi.sh and the second of
-# jobs/gp_multi_round_al_nibi.sh, so it cannot be read reliably; NAME names the chain instead.
-NAME="${NAME:-alchain-$(basename "${JOB_SCRIPT}" .sh)}"
+# jobs/gp_multi_round_al_nibi.sh, so it cannot be read reliably. The default name is therefore a hash
+# of the whole command: the same command twice is the same run and is refused while queued, and runs
+# that differ in any argument (another run name, model or seed) get chains of their own, so several
+# can be submitted at once. NAME overrides it.
+NAME="${NAME:-alchain-$(basename "${JOB_SCRIPT}" .sh)-$(printf '%s\n' "$@" | md5sum | cut -c1-8)}"
 if [[ ! "${JOBS}" =~ ^[1-9][0-9]*$ ]]; then echo "JOBS must be a positive integer." >&2; exit 2; fi
 if [[ ! "${NAME}" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "NAME must be [A-Za-z0-9._-]." >&2; exit 2; fi
 
