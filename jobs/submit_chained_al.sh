@@ -2,12 +2,18 @@
 # Run a multi-round active-learning run as a CHAIN of short Slurm jobs instead of one long one.
 # Prints the sbatch commands; SUBMIT=1 runs them.
 #
-#   bash jobs/submit_chained_al.sh jobs/refit_minimol_al_nibi.sh myrun smart47 1000 10 5000
-#   JOBS=5 TIME=8:00:00 SUBMIT=1 bash jobs/submit_chained_al.sh jobs/refit_minimol_al_nibi.sh \
-#     alchain-smart47-s42 smart47 1000 10 5000 runtime.seed=42
+#   bash jobs/submit_chained_al.sh jobs/refit_minimol_al_nibi.sh myrun smart47 1000 15 20000
+#   SUBMIT=1 bash jobs/submit_chained_al.sh jobs/refit_minimol_al_nibi.sh nn-smart47-s42 smart47 \
+#     1000 15 20000 runtime.seed=42
 #
-# JOBS, TIME, NAME and SBATCH_ARGS change the chain; everything after the job script is passed
-# to it untouched, so this works with jobs/refit_minimol_al_nibi.sh, jobs/gp_multi_round_al_nibi.sh
+# ONE ROUND PER JOB BY DEFAULT: the wrapper appends checkpoint.max_rounds_per_run=1 to the command,
+# so each job finishes one round and exits cleanly. JOBS (default 20) must be at least the number of
+# rounds, with slack for a round that has to be redone; surplus jobs exit in about three minutes.
+# ROUNDS_PER_JOB=3 puts three rounds in a job (and TIME should then be about three rounds long);
+# ROUNDS_PER_JOB=0 sets no cap, so a job does as many rounds as fit in its TIME.
+#
+# JOBS, TIME, NAME, ROUNDS_PER_JOB and SBATCH_ARGS change the chain; everything after the job script
+# is passed to it, so this works with jobs/refit_minimol_al_nibi.sh, jobs/gp_multi_round_al_nibi.sh
 # or any later one, whatever order their own arguments are in.
 #
 # WHY THIS EXISTS. A 10-round run is days of work, so one job has to ask for days of wall clock
@@ -15,13 +21,18 @@
 # the same run can be done by several short jobs that each pick up where the last one stopped.
 # Five 8-hour jobs reach the front of the queue long before one 48-hour job does.
 #
-# HOW IT WORKS: NO CODE CHANGE, AND NO ROUND COUNT PER JOB. Every job in the chain runs the
-# IDENTICAL command -- the same one you would have submitted on its own, carrying the FULL round
-# count. src/activelearning/round_checkpoint.py replays the rounds already finished and continues
-# from there, so each job does as many rounds as fit in its wall clock and the next one carries
-# on. A job that starts after the target is reached replays, finds nothing left to do and exits
-# in about three minutes. Surplus jobs are therefore cheap: pick JOBS high enough that the chain
-# cannot run out before the rounds do, rather than trying to predict rounds per job.
+# HOW IT WORKS. Every job in the chain runs the IDENTICAL command, carrying the FULL round count
+# (budget.max_rounds). src/activelearning/round_checkpoint.py replays the rounds already finished
+# and continues from there; checkpoint.max_rounds_per_run then stops the process once it has
+# finished its share, so by default a job is one round. The cap is outside the config hash, so it
+# does not affect resume. A job that starts after the target is reached replays, finds nothing left
+# to do and exits in about three minutes, so surplus jobs are cheap: pick JOBS above the number of
+# rounds rather than trying to predict how many jobs a run will need.
+#
+# WHY ONE ROUND AND NOT SEVERAL. A job killed by its wall clock loses everything since the last
+# stage boundary: the policy training and pool generation, 71 of the 104 minutes of a 5,000-dock
+# round, are only saved once the pool is generated. With one round per job TIME can be sized to a
+# round, so a kill is a failure and not the normal way a job ends.
 #
 # WHAT MAKES THIS SAFE. The checkpoint holds every piece of state that crosses a round boundary.
 # S3GFNSampler.get_resume_state() is four scalars -- the round index, beta, the log-score floor
@@ -63,14 +74,15 @@
 set -euo pipefail
 cd "${AL_REPO:-${HOME}/activelearning}"
 
-usage="usage: [JOBS=n] [TIME=h:mm:ss] [NAME=x] [SUBMIT=1] bash jobs/submit_chained_al.sh <job_script> [args ...]"
+usage="usage: [JOBS=n] [TIME=h:mm:ss] [ROUNDS_PER_JOB=n] [NAME=x] [SUBMIT=1] bash jobs/submit_chained_al.sh <job_script> [args ...]"
 if [[ $# -lt 1 ]]; then echo "${usage}" >&2; exit 2; fi
 
 JOB_SCRIPT="$1"; shift
 if [[ ! -f "${JOB_SCRIPT}" ]]; then echo "No such job script: ${JOB_SCRIPT}" >&2; exit 2; fi
 
-JOBS="${JOBS:-5}"
-TIME="${TIME:-8:00:00}"
+JOBS="${JOBS:-20}"
+TIME="${TIME:-6:00:00}"
+ROUNDS_PER_JOB="${ROUNDS_PER_JOB:-1}"
 DEPEND="${DEPEND:-afterany}"
 # The run name is the first argument of jobs/refit_minimol_al_nibi.sh and the second of
 # jobs/gp_multi_round_al_nibi.sh, so it cannot be read reliably. The default name is therefore a hash
@@ -79,6 +91,7 @@ DEPEND="${DEPEND:-afterany}"
 # can be submitted at once. NAME overrides it.
 NAME="${NAME:-alchain-$(basename "${JOB_SCRIPT}" .sh)-$(printf '%s\n' "$@" | md5sum | cut -c1-8)}"
 if [[ ! "${JOBS}" =~ ^[1-9][0-9]*$ ]]; then echo "JOBS must be a positive integer." >&2; exit 2; fi
+if [[ ! "${ROUNDS_PER_JOB}" =~ ^[0-9]+$ ]]; then echo "ROUNDS_PER_JOB must be 0 (no cap) or a positive integer." >&2; exit 2; fi
 if [[ ! "${NAME}" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "NAME must be [A-Za-z0-9._-]." >&2; exit 2; fi
 
 # A second chain on the same checkpoint directory would dock the same round twice.
@@ -91,11 +104,21 @@ if [[ "${FORCE:-0}" != "1" ]] && command -v squeue >/dev/null; then
   fi
 fi
 
+# The cap is added after NAME is derived, so it does not change the chain's name. A cap already in the
+# command is the caller's choice and is left alone.
+job_args=("$@")
+if [[ "${ROUNDS_PER_JOB}" != "0" ]]; then
+  case " $* " in
+    *" checkpoint.max_rounds_per_run="*) ;;
+    *) job_args+=("checkpoint.max_rounds_per_run=${ROUNDS_PER_JOB}") ;;
+  esac
+fi
+
 # Extra sbatch arguments, e.g. SBATCH_ARGS="--partition=long --gres=gpu:a100l:1" on Mila.
 read -r -a extra <<<"${SBATCH_ARGS:-}"
 
 echo "# ${JOBS} chained job(s), ${TIME} each, dependency ${DEPEND}, name ${NAME}"
-echo "# command: ${JOB_SCRIPT} $*"
+echo "# command: ${JOB_SCRIPT} ${job_args[*]}"
 echo
 
 previous=""
@@ -103,7 +126,7 @@ for (( i = 1; i <= JOBS; i++ )); do
   args=(--parsable "--job-name=${NAME}" "--time=${TIME}")
   if [[ -n "${previous}" ]]; then args+=("--dependency=${DEPEND}:${previous}"); fi
   if [[ ${#extra[@]} -gt 0 ]]; then args+=("${extra[@]}"); fi
-  args+=("${JOB_SCRIPT}" "$@")
+  args+=("${JOB_SCRIPT}" "${job_args[@]}")
 
   echo "sbatch ${args[*]}"
   if [[ "${SUBMIT:-0}" == "1" ]]; then
