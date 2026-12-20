@@ -222,9 +222,19 @@ def active_learning(
                 budget.available_budget,
             )
 
+        rounds_before_start = num_rounds
+        per_run_cap = None if checkpoint is None else checkpoint.max_rounds_per_run
         while budget.available_budget > 0 and (
             budget.max_rounds is None or num_rounds < budget.max_rounds
         ):
+            if per_run_cap is not None and num_rounds - rounds_before_start >= per_run_cap:
+                _logger.info(
+                    "Stopping after %d round(s) in this run (checkpoint.max_rounds_per_run); "
+                    "start the same command again to continue from round %d.",
+                    per_run_cap,
+                    num_rounds + 1,
+                )
+                break
             round_started = time.perf_counter()
             profiling = {}
             # Diagnostics drained as stages finish, merged into this round's

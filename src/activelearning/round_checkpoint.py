@@ -69,9 +69,15 @@ class FinishedRound:
 class RoundCheckpoint:
     """Reads and writes one run's checkpoint directory."""
 
-    def __init__(self, directory: Path, oracle_chunk_size: int | None = None) -> None:
+    def __init__(
+        self,
+        directory: Path,
+        oracle_chunk_size: int | None = None,
+        max_rounds_per_run: int | None = None,
+    ) -> None:
         self.directory = Path(directory)
         self.oracle_chunk_size = oracle_chunk_size
+        self.max_rounds_per_run = max_rounds_per_run
 
     def claim(self, config: Mapping[str, Any]) -> None:
         """Tie the directory to ``config``, or check that it already belongs to it.
@@ -180,13 +186,20 @@ class RoundCheckpointConfig(BaseModel):
     oracle_chunk_size : int, optional
         Save the oracle's answers every this many molecules. ``None`` saves a round's answers
         together, so a round cut short while querying repeats all of it.
+    max_rounds_per_run : int, optional
+        Stop after this many rounds finished by *this* process, counting from where the run was
+        continued, and leave the rest to the next start. ``1`` makes one Slurm job one round. The
+        run's own round count (``budget.max_rounds``) is unchanged, so every start can carry the
+        same full command. This section is free to change between starts, so it may differ
+        between the jobs of one run.
     """
 
     model_config = {"extra": "forbid"}
 
     dir: Path
     oracle_chunk_size: int | None = Field(default=None, ge=1)
+    max_rounds_per_run: int | None = Field(default=None, ge=1)
 
     def build(self) -> RoundCheckpoint:
         """Build the checkpoint; nothing is written until the run starts."""
-        return RoundCheckpoint(self.dir, self.oracle_chunk_size)
+        return RoundCheckpoint(self.dir, self.oracle_chunk_size, self.max_rounds_per_run)

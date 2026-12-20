@@ -66,7 +66,7 @@ class _Surrogate(DummyMeanSurrogate):
         super().fit(observations)
 
 
-def _run(tmp_path, die_at=None, rounds=3, chunk=2):
+def _run(tmp_path, die_at=None, rounds=3, chunk=2, per_run=None):
     parts = {"sampler": _Sampler(), "oracle": _Oracle(die_at), "surrogate": _Surrogate()}
     dataset = ListDataset([Observation(x="start", y=1.0, fidelity=1)])
 
@@ -77,7 +77,7 @@ def _run(tmp_path, die_at=None, rounds=3, chunk=2):
             selector=CostAwareSelector(),
             budget=Budget(12.0, lambda _: 4.0, max_rounds=rounds),
             run_writer=JSONLinesRunWriter(tmp_path / "run"),
-            checkpoint=RoundCheckpoint(tmp_path / "checkpoint", chunk),
+            checkpoint=RoundCheckpoint(tmp_path / "checkpoint", chunk, per_run),
             **parts,
         )
 
@@ -118,6 +118,18 @@ def test_a_finished_run_can_be_given_more_rounds(tmp_path):
     more = _run(tmp_path, rounds=2)
     assert more["sampler"].calls == 1
     assert [r["round_index"] for r in _history(tmp_path)] == [1, 2]
+
+
+def test_one_round_per_run_gives_the_same_result_as_one_long_run(tmp_path):
+    whole = _run(tmp_path / "whole")
+    calls = [_run(tmp_path / "cut", per_run=1)["sampler"].calls for _ in range(4)]
+
+    assert calls == [1, 1, 1, 0]
+    assert [r["round_index"] for r in _history(tmp_path / "cut")] == [1, 2, 3]
+    for key in ("selected_candidates", "valid_observations", "cumulative_cost"):
+        assert [r[key] for r in _history(tmp_path / "cut")] == [
+            r[key] for r in _history(tmp_path / "whole")
+        ]
 
 
 def test_docked_molecules_carry_their_round(tmp_path):
