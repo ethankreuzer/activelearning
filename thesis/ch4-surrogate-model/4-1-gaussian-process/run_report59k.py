@@ -135,6 +135,10 @@ if __name__ == "__main__":
         # the NLPD/CRPS table cross-checks its recomputed numbers against the stored full-screen ones;
         # that check cannot hold on a subset
         src = re.sub(r"^(\s*)assert abs\(.*$", r"\1pass  # full-screen cross-check disabled (report half)", src, flags=re.M)
+        # Panel titles: the report half is the thesis's Test set, so relabel every literal that
+        # names the set. The unpatched scripts keep saying "Validation", which is what the whole
+        # 230,887-molecule held-out screen is still called where those outputs are used.
+        src = src.replace('"Validation (acquisition slice)"', '"Test"').replace('"Validation', '"Test')
         gibbon_mode["on"] = s in GIBBON_SCRIPTS
         if gibbon_mode["on"]:
             src = src.replace("200_037", "52_916")  # bulk molecules in the report half: every one is present, so weight 1
