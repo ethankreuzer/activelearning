@@ -1,0 +1,152 @@
+{
+  "ExactGP": {
+    "run": "exact_gp_sweep/n20000_on_pinned",
+    "n_slice": 45850,
+    "noise_variance_std_scale_original": 0.002785382710599695,
+    "ystar_recovered": [
+      0.6328463065299615,
+      0.6369186339025489,
+      0.646234344631605,
+      0.6462355020055807,
+      0.6462355020165105,
+      0.6462355020186092,
+      0.6462361355067744,
+      0.7499811263494878,
+      0.7572661828761598,
+      0.7935729303771705
+    ],
+    "ystar_fit_rms_log": 0.020412299112987906,
+    "reconstruction_max_abs_err_log": 0.30433931435193395,
+    "constants": {
+      "mu_bar_full_val": 0.1630102333811798,
+      "sigma_l_median_full_val": 0.030924716964364,
+      "rho2_median_full_val": 0.2555877604377807
+    },
+    "ablations": {
+      "full": {
+        "spearman_vs_full": 1.0,
+        "top100_overlap": 1.0
+      },
+      "mean_frozen": {
+        "spearman_vs_full": -0.7245650768383058,
+        "top100_overlap": 0.0
+      },
+      "sigma_frozen": {
+        "spearman_vs_full": 0.9785777232050753,
+        "top100_overlap": 0.83
+      },
+      "rho2_frozen": {
+        "spearman_vs_full": 0.9999947925261651,
+        "top100_overlap": 0.87
+      },
+      "rank_by_mean_only": {
+        "spearman_vs_full": 0.9785777232050753,
+        "top100_overlap": 0.83
+      },
+      "rank_by_sigma_only": {
+        "spearman_vs_full": -0.7245650765634128,
+        "top100_overlap": 0.0
+      }
+    }
+  },
+  "ELBO": {
+    "run": "variational_gp_sweep/n20000_elbo_on_s10000",
+    "n_slice": 45850,
+    "noise_variance_std_scale_original": 0.003924283661153266,
+    "ystar_recovered": [
+      0.6131604516834752,
+      0.6162544883741786,
+      0.6242085507468159,
+      0.624208553631449,
+      0.6242085536318843,
+      0.6242085536329662,
+      0.6242085544477708,
+      0.7163606119908503,
+      0.8345511112676107,
+      0.8484891892509902
+    ],
+    "ystar_fit_rms_log": 0.008635441356437049,
+    "reconstruction_max_abs_err_log": 0.25765730897675176,
+    "constants": {
+      "mu_bar_full_val": 0.1509282504399086,
+      "sigma_l_median_full_val": 0.0167393572628498,
+      "rho2_median_full_val": 0.06664448958397208
+    },
+    "ablations": {
+      "full": {
+        "spearman_vs_full": 1.0,
+        "top100_overlap": 1.0
+      },
+      "mean_frozen": {
+        "spearman_vs_full": -0.5283838320513946,
+        "top100_overlap": 0.0
+      },
+      "sigma_frozen": {
+        "spearman_vs_full": 0.9702611796894098,
+        "top100_overlap": 0.92
+      },
+      "rho2_frozen": {
+        "spearman_vs_full": 0.9999992351924712,
+        "top100_overlap": 0.97
+      },
+      "rank_by_mean_only": {
+        "spearman_vs_full": 0.9702611796894098,
+        "top100_overlap": 0.92
+      },
+      "rank_by_sigma_only": {
+        "spearman_vs_full": -0.5283838320513946,
+        "top100_overlap": 0.0
+      }
+    }
+  },
+  "PLL": {
+    "run": "variational_gp_sweep/n20000_pll_on_s10000",
+    "n_slice": 45850,
+    "noise_variance_std_scale_original": 1.9326721391404143e-06,
+    "ystar_recovered": [
+      0.669036787962662,
+      0.6797902032519066,
+      0.6963503981642367,
+      0.7069722420017617,
+      0.7207714438058765,
+      0.7212063886489417,
+      0.7216572092516217,
+      0.7216663144694297,
+      0.7395512532042863,
+      0.7489510528919413
+    ],
+    "ystar_fit_rms_log": 0.0013400453415812867,
+    "reconstruction_max_abs_err_log": 0.02716005213505923,
+    "constants": {
+      "mu_bar_full_val": 0.14023908234813648,
+      "sigma_l_median_full_val": 0.0613389164209365,
+      "rho2_median_full_val": 0.9994866292999242
+    },
+    "ablations": {
+      "full": {
+        "spearman_vs_full": 1.0,
+        "top100_overlap": 1.0
+      },
+      "mean_frozen": {
+        "spearman_vs_full": 0.4424173171462388,
+        "top100_overlap": 0.0
+      },
+      "sigma_frozen": {
+        "spearman_vs_full": 0.8879703140424817,
+        "top100_overlap": 0.42
+      },
+      "rho2_frozen": {
+        "spearman_vs_full": 0.9999999991667332,
+        "top100_overlap": 1.0
+      },
+      "rank_by_mean_only": {
+        "spearman_vs_full": 0.8879703140424817,
+        "top100_overlap": 0.42
+      },
+      "rank_by_sigma_only": {
+        "spearman_vs_full": 0.44241731770047515,
+        "top100_overlap": 0.0
+      }
+    }
+  }
+}

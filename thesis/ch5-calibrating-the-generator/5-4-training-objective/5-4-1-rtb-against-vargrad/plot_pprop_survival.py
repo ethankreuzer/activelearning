@@ -49,7 +49,7 @@ with plt.rc_context(STYLE):
         ax.set_yscale("log")
         ax.set_yticks([0.01, 0.1, 1, 10, 100], ["0.01", "0.1", "1", "10", "100"])
         ax.grid(alpha=0.25, lw=0.6)
-    axes[0].set_ylabel("share of molecules with\npredicted pProp $\\geq x$ (%)")
+    axes[0].set_ylabel("% of molecules with\npredicted pProp $\\geq x$")
     axes[1].set_xlabel("predicted pProp $x$")
     fig.legend(handles.values(), handles.keys(), loc="lower center", ncol=4, frameon=False,
                bbox_to_anchor=(0.5, -0.04))

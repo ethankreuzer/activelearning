@@ -12,7 +12,7 @@ for k in KS:
         ax.plot(cuts, [100 * np.mean(v >= c) for c in cuts], color=COLOUR[k], lw=1.5,
                 label=f"K = {k}" if j == 0 else None)
 ax.axvline(CUT, color="#9A9A9A", lw=0.8, zorder=0)
-ax.set_yscale("log"); ax.set_xlabel("pProp threshold $t$"); ax.set_ylabel("Molecules with pProp $\\geq t$ (%)")
+ax.set_yscale("log"); ax.set_xlabel("pProp threshold $t$"); ax.set_ylabel("% of docked molecules with\ndocked pProp $\\geq t$")
 ax.grid(alpha=0.3); ax.legend(frameon=False)
 fig.tight_layout()
 save(fig, "docked_survival.png")

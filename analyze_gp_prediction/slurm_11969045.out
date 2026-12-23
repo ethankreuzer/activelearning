@@ -1,0 +1,64 @@
+name, memory.total [MiB]
+NVIDIA A100-SXM4-80GB, 81920 MiB
+f022d61a0d151740819f9e53aba97730abc3255c
+15:14:54 molecule sets: {'calibration': 400, 'policy_s42': 400, 'policy_s44': 400, 'labelled': 400}
+15:14:54 === n20000: data/ampc_svgpscale_20000.csv
+Traceback (most recent call last):
+  File "/home/mila/k/kreuzere/activelearning/analyze_gp_prediction/measure.py", line 597, in <module>
+    main()
+  File "/home/mila/k/kreuzere/activelearning/analyze_gp_prediction/measure.py", line 537, in main
+    feats = {
+            ^
+  File "/home/mila/k/kreuzere/activelearning/analyze_gp_prediction/measure.py", line 538, in <dictcomp>
+    name: surrogate._encoder.encode(values, device=torch.device("cpu")).float()
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mila/k/kreuzere/activelearning/src/activelearning/surrogate/feature_store.py", line 153, in encode
+    outside = self._fill_from_extra_stores(strings, features, outside)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mila/k/kreuzere/activelearning/src/activelearning/surrogate/feature_store.py", line 182, in _fill_from_extra_stores
+    self._open_extras()
+  File "/home/mila/k/kreuzere/activelearning/src/activelearning/surrogate/feature_store.py", line 208, in _open_extras
+    smiles = smiles_path.read_text(encoding="utf-8").splitlines()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mila/k/kreuzere/.local/share/uv/python/cpython-3.11.18-linux-x86_64-gnu/lib/python3.11/pathlib.py", line 1058, in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/mila/k/kreuzere/.local/share/uv/python/cpython-3.11.18-linux-x86_64-gnu/lib/python3.11/pathlib.py", line 1044, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'cache/ampc/exact_dkl_top_n/ampc_val_screen_232k.smiles.txt'
+
+======== GPU REPORT ========
+
+==============NVSMI LOG==============
+
+Timestamp                                              : Sun Nov 29 15:15:04 2026
+Driver Version                                         : 580.159.03
+CUDA Version                                           : 13.0
+
+Attached GPUs                                          : 1
+GPU 00000000:81:00.0
+    Accounting Mode                                    : Enabled
+    Accounting Mode Buffer Size                        : 4000
+    Accounted Processes                                : None
+
+Sun Nov 29 15:15:04 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.159.03             Driver Version: 580.159.03     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-80GB          On  |   00000000:81:00.0 Off |                    0 |
+| N/A   34C    P0             67W /  500W |       0MiB /  81920MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+

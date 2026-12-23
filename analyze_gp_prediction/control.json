@@ -1,0 +1,87 @@
+{
+ "settings_outside_arms": {
+  "max_cholesky_size": 4096,
+  "fast_solves": false,
+  "fast_covar_root": false,
+  "fast_log_prob": false
+ },
+ "solver_calls_in_fit": {
+  "cholesky_ex n=20000 torch.float32": 52
+ },
+ "arms": {
+  "A": {
+   "settings": {
+    "max_cholesky_size": 4096,
+    "fast_solves": false,
+    "fast_covar_root": false,
+    "fast_log_prob": false
+   },
+   "covar_cache_shape": [
+    20000,
+    20000
+   ],
+   "solver_calls": {
+    "cholesky_ex n=20000 torch.float32": 2
+   }
+  },
+  "B": {
+   "settings": {
+    "max_cholesky_size": 100000,
+    "fast_solves": false,
+    "fast_covar_root": false,
+    "fast_log_prob": false
+   },
+   "covar_cache_shape": [
+    20000,
+    20000
+   ],
+   "solver_calls": {
+    "cholesky_ex n=20000 torch.float32": 2
+   }
+  },
+  "F": {
+   "settings": {
+    "max_cholesky_size": 800,
+    "fast_solves": true,
+    "fast_covar_root": true,
+    "fast_log_prob": true
+   },
+   "covar_cache_shape": [
+    20000,
+    100
+   ],
+   "solver_calls": {
+    "linear_cg n=20000 rhs_cols=1 tol=0.01 matvecs=29": 1,
+    "lanczos_tridiag n=20000 max_iter=100": 1
+   }
+  }
+ },
+ "B_vs_A": {
+  "mean_shift_over_A_std_p50_p95_max": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "std_ratio_min_p5_p50_p95_max": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ "F_vs_A": {
+  "mean_shift_over_A_std_p50_p95_max": [
+   0.037010533419101085,
+   0.06756780205350253,
+   0.09715769158430733
+  ],
+  "std_ratio_min_p5_p50_p95_max": [
+   1.0742187605514135,
+   1.1508677938356475,
+   1.19093219126415,
+   1.2193416814010845,
+   1.2972123948665162
+  ]
+ }
+}

@@ -17,12 +17,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from arms import ALL_SEEDS, DIVERSITY, arm, seeds_for
+from arms import ALL_SEEDS, DIVERSITY, GENERATION, arm, seeds_for
 
 OUT = Path(__file__).parent
-KS = [100, 250, 300, 1000]  # 2 x 2 grid, row by row; the RTB ladder has no K = 30 or 200
+KS = [100, 300, 1000]  # 1 x 3; K = 250 (seed 42, no PLL) is left out of this figure
 CLS_COL = {"exactgp": "#4C72B0", "elbo": "#DD8452", "pll": "#55A868"}
-CLS_SHORT = {"exactgp": "exact MLL", "elbo": "variational\nELBO", "pll": "variational\nPLL"}
+CLS_SHORT = {"exactgp": "ExactGP", "elbo": "ELBO", "pll": "PLL"}
 SURR = ["exactgp", "elbo", "pll"]  # no pll-desalt arm in the RTB ladder
 
 def load(s, k):
@@ -33,7 +33,7 @@ def load(s, k):
     values = [np.load(arm(s, k, sd) / DIVERSITY)["max_sim"] for sd in seeds]
     return np.concatenate(values), seeds
 
-fig, axes = plt.subplots(2, 2, figsize=(10.5, 8.5), sharey=True)
+fig, axes = plt.subplots(1, len(KS), figsize=(1 + 4.5 * len(KS), 5), sharey=True, squeeze=False)
 for ax, k in zip(axes.flat, KS):
     labels = []
     for j, s in enumerate(SURR):
@@ -41,7 +41,7 @@ for ax, k in zip(axes.flat, KS):
         if v is None:
             # Told apart so a blank violin never reads as a diversity result: an arm
             # that ran but hit the attempt cap wrote no pool, and so no diversity file.
-            ran = any(arm(s, k, sd).exists() for sd in ALL_SEEDS)
+            ran = any((arm(s, k, sd) / GENERATION).exists() for sd in ALL_SEEDS)  # finished, not merely started
             why = "no pool\n(hit attempt\ncap)" if ran else "not run"
             ax.text(j, 0.5, why, ha="center", va="center", fontsize=8, color="grey", transform=ax.get_xaxis_transform())
             labels.append(CLS_SHORT[s])
@@ -57,9 +57,9 @@ for ax, k in zip(axes.flat, KS):
     ax.set_xticks(range(len(SURR))); ax.set_xticklabels(labels, fontsize=8)
     ax.set_xlim(-0.6, len(SURR) - 0.2)
     ax.set_title(f"K = {k}"); ax.grid(axis="y", alpha=0.3)
-    ax.set_ylabel("max Tanimoto to any other pool molecule")
+    if ax is axes[0, 0]:
+        ax.set_ylabel("Max Tanimoto similarity")
     ax.set_ylim(0, 1.02)
-fig.suptitle("Within-pool max Tanimoto by surrogate and K (bar: 25th-75th percentile; number: median; y shared)")
 fig.tight_layout()
 fig.savefig(OUT / "pool_max_sim_violin.png", dpi=150)
 for k in KS:

@@ -1,0 +1,135 @@
+name, memory.total [MiB]
+NVIDIA A100-SXM4-80GB, 81920 MiB
+f022d61a0d151740819f9e53aba97730abc3255c
+/home/mila/k/kreuzere/activelearning/src/activelearning/surrogate/botorch_surrogate.py:684: InputDataWarning: The model inputs are of type torch.float32. It is strongly recommended to use double precision in BoTorch, as this improves both precision and stability and can help avoid numerical errors. See https://github.com/meta-pytorch/botorch/discussions/1444
+  self.model = SingleTaskGP(
+/home/mila/k/kreuzere/activelearning/src/activelearning/surrogate/botorch_surrogate.py:684: InputDataWarning: The model inputs are of type torch.float32. It is strongly recommended to use double precision in BoTorch, as this improves both precision and stability and can help avoid numerical errors. See https://github.com/meta-pytorch/botorch/discussions/1444
+  self.model = SingleTaskGP(
+{
+ "settings_outside_arms": {
+  "max_cholesky_size": 4096,
+  "fast_solves": false,
+  "fast_covar_root": false,
+  "fast_log_prob": false
+ },
+ "solver_calls_in_fit": {
+  "cholesky_ex n=20000 torch.float32": 52
+ },
+ "arms": {
+  "A": {
+   "settings": {
+    "max_cholesky_size": 4096,
+    "fast_solves": false,
+    "fast_covar_root": false,
+    "fast_log_prob": false
+   },
+   "covar_cache_shape": [
+    20000,
+    20000
+   ],
+   "solver_calls": {
+    "cholesky_ex n=20000 torch.float32": 2
+   }
+  },
+  "B": {
+   "settings": {
+    "max_cholesky_size": 100000,
+    "fast_solves": false,
+    "fast_covar_root": false,
+    "fast_log_prob": false
+   },
+   "covar_cache_shape": [
+    20000,
+    20000
+   ],
+   "solver_calls": {
+    "cholesky_ex n=20000 torch.float32": 2
+   }
+  },
+  "F": {
+   "settings": {
+    "max_cholesky_size": 800,
+    "fast_solves": true,
+    "fast_covar_root": true,
+    "fast_log_prob": true
+   },
+   "covar_cache_shape": [
+    20000,
+    100
+   ],
+   "solver_calls": {
+    "linear_cg n=20000 rhs_cols=1 tol=0.01 matvecs=29": 1,
+    "lanczos_tridiag n=20000 max_iter=100": 1
+   }
+  }
+ },
+ "B_vs_A": {
+  "mean_shift_over_A_std_p50_p95_max": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "std_ratio_min_p5_p50_p95_max": [
+   1.0,
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ "F_vs_A": {
+  "mean_shift_over_A_std_p50_p95_max": [
+   0.037010533419101085,
+   0.06756780205350253,
+   0.09715769158430733
+  ],
+  "std_ratio_min_p5_p50_p95_max": [
+   1.0742187605514135,
+   1.1508677938356475,
+   1.19093219126415,
+   1.2193416814010845,
+   1.2972123948665162
+  ]
+ }
+}
+
+======== GPU REPORT ========
+
+==============NVSMI LOG==============
+
+Timestamp                                              : Sun Nov 29 15:23:21 2026
+Driver Version                                         : 580.178.04
+CUDA Version                                           : 13.0
+
+Attached GPUs                                          : 1
+GPU 00000000:81:00.0
+    Accounting Mode                                    : Enabled
+    Accounting Mode Buffer Size                        : 4000
+    Accounted Processes
+        Process ID                                     : 4049832
+            GPU Utilization                            : 84 %
+            Memory Utilization                         : 19 %
+            Max memory usage                           : 13156 MiB
+            Time                                       : 131066 ms
+            Is Running                                 : 0
+
+Sun Nov 29 15:23:21 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.178.04             Driver Version: 580.178.04     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-80GB          On  |   00000000:81:00.0 Off |                    0 |
+| N/A   42C    P0            103W /  500W |       0MiB /  81920MiB |     28%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+

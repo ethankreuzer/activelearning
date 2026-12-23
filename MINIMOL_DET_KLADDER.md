@@ -48,5 +48,5 @@ latent and total std, which are constant for a deterministic model.
 - Against predictions made from **cached** graphs the gap is 0.002 median, 0.10 max. The cause is the
   Laplacian eigenvectors, which came out differently on the machine that built the cache; with the
   cached graphs the agreement is 3e-6. The earlier ladders had this too.
-- Prior scoring ran on an older checkpoint. The ladder job was only taken as far as the start of policy
-  training (the CPU session ran out of memory), so the full loop is unproven until the smoke arm.
+- The smoke arm (job 12210349: 100 steps, 2,000 molecules) ran the full loop end to end, and all nine
+  figures drew from its output.

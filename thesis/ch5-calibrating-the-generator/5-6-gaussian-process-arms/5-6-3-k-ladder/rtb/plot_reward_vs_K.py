@@ -17,9 +17,9 @@ from arms import KS, REWARD_COL, TRAINING, arm, ks_for, seed_caption, series
 
 OUT = Path(__file__).parent
 W = 100  # steps averaged at each end
-STATS = [("reward_min", "min reward"), ("reward_median", "median reward"), ("reward_max", "max reward")]
+STATS = [("reward_min", "Min reward"), ("reward_median", "Median reward"), ("reward_max", "Max reward")]
 CLS_COL = {"exactgp": "#4C72B0", "elbo": "#DD8452", "pll": "#55A868"}
-CLS_NAME = {"exactgp": "exact MLL", "elbo": "variational ELBO", "pll": "variational PLL"}
+CLS_NAME = {"exactgp": "ExactGP", "elbo": "ELBO", "pll": "PLL"}
 SURR = ["exactgp", "elbo", "pll"]  # no pll-desalt arm in the RTB ladder
 
 def delta(col):
@@ -41,13 +41,11 @@ for c, (col, title) in enumerate(STATS):
     for s in SURR:
         xs, ys, ks, means = series(s, TRAINING, delta(col))
         ax.scatter(xs, ys, s=22, color=CLS_COL[s], alpha=0.6, zorder=3)
-        ax.plot(ks, means, color=CLS_COL[s], lw=1.8,
-                label=f"{CLS_NAME[s]} ({seed_caption(s, TRAINING)})")
+        ax.plot(ks, means, color=CLS_COL[s], lw=1.8, label=CLS_NAME[s])
     ax.set_title(title)
     ax.set_xscale("log"); ax.set_xticks(KS); ax.set_xticklabels(KS, rotation=90, fontsize=8); ax.minorticks_off()
     ax.set_xlabel("K"); ax.grid(alpha=0.3); ax.axhline(0, color="k", lw=0.8)
-axes[0].set_ylabel("change in reward, end - start (log GIBBON)")
-axes[0].legend(fontsize=6.5, loc="upper left")
-fig.suptitle(f"Change in training reward vs K (end = mean of last {W} steps; start = mean of first {W}; one marker per seed)")
+axes[0].set_ylabel("Change in reward")
+axes[1].legend(fontsize=8, loc="center right")
 fig.tight_layout()
 fig.savefig(OUT / "reward_vs_K.png", dpi=150)

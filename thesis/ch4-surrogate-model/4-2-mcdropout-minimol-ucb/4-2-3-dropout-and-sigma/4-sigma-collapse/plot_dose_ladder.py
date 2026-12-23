@@ -100,8 +100,8 @@ with plt.rc_context({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, 
         a.plot(DOSES, np.nanmean(pool_fall[p], axis=1), "-", color=COL[placement], lw=1.6,
                marker="o", ms=4, zorder=3, label=f"{placement} pool")
         for s in range(len(SEEDS)):
-            a.plot(DOSES, pool_fall[p, :, s], ls="", marker="o", ms=2.6, mfc="none",
-                   mec="#222222", mew=0.7, zorder=4)
+            a.plot(DOSES, pool_fall[p, :, s], ls="", marker="o", ms=3.2,
+                   mfc=COL[placement], mec="white", mew=0.5, zorder=4)
     a.plot(DOSES, np.nanmean(ctl_fall.reshape(-1, len(SEEDS)), axis=1)[:len(DOSES)], "-",
            color=C_CTL, lw=1.4, marker="o", ms=3, zorder=2, label="no new labels")
     a.axhline(0, color=RULE, lw=0.8, zorder=1)
