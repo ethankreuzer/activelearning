@@ -48,7 +48,31 @@ def _subset_acq(df: pd.DataFrame) -> pd.DataFrame:
     return keep.reset_index(drop=True)
 
 
+GIBBON_SCRIPTS = {"make_section_4_1_5_gibbon.py", "make_section_4_1_5_gibbon_drivers.py",
+                  "make_section_4_1_5_gibbon_plane.py"}
+GIBBON_ARMS = {"n20000_on_pinned": "exact", "n20000_pll_on_s10000": "pll", "n20000_elbo_on_s10000": "elbo"}
+GIBBON_ROOT = Path.cwd() / "outputs/ampc/gibbon_report59k"
+gibbon_mode = {"on": False}
+
+
+def gibbon_path(p):
+    """In gibbon mode, the acquisition slice of a chosen arm becomes that arm's full report-half scoring
+    (outputs/ampc/gibbon_report59k, from jobs/gibbon_report_half_mila.sh), and the Prior set the same run's
+    rescoring of it, so every panel shares one acquisition."""
+    parts = Path(p).parts
+    if "eval" not in parts or parts[-1] not in ("ampc_val_screen_232k_acq.csv", "gp_molformer_set.csv"):
+        return None
+    arm = parts[parts.index("eval") - 1]
+    if arm not in GIBBON_ARMS:
+        return None
+    f = "ampc_val_screen_232k_report.csv" if parts[-1].endswith("_acq.csv") else "gp_molformer_set.csv"
+    return GIBBON_ROOT / GIBBON_ARMS[arm] / "eval" / f
+
+
 def read_csv(path, *args, **kwargs):
+    if gibbon_mode["on"] and gibbon_path(str(path)) is not None:
+        stats["gibbon"] = stats.get("gibbon", 0) + 1
+        return _read_csv(gibbon_path(str(path)), *args, **kwargs)
     p = str(path)
     name = Path(p).name
     if "/eval/" not in p or name not in ("ampc_val_screen_232k.csv", "ampc_val_screen_232k_acq.csv"):
@@ -86,6 +110,14 @@ def redirect(path):
     return new
 
 
+def eff_support(k, ds):
+    """exp(entropy) of the normalised GIBBON values of every molecule of the set, from the report-half run."""
+    from activelearning.surrogate.eval_metrics import score_degeneracy
+    f = "ampc_val_screen_232k_report.csv" if ds == "val" else "gp_molformer_set.csv"
+    d = _read_csv(GIBBON_ROOT / k / "eval" / f, usecols=["score_gibbon_value"])
+    return float(score_degeneracy(d.score_gibbon_value.to_numpy())["effective_support"])
+
+
 _savefig = matplotlib.figure.Figure.savefig
 _to_csv = pd.DataFrame.to_csv
 _write_text = Path.write_text
@@ -103,6 +135,10 @@ if __name__ == "__main__":
         # the NLPD/CRPS table cross-checks its recomputed numbers against the stored full-screen ones;
         # that check cannot hold on a subset
         src = re.sub(r"^(\s*)assert abs\(.*$", r"\1pass  # full-screen cross-check disabled (report half)", src, flags=re.M)
-        g = {"__name__": "__main__", "__file__": str(HERE / s)}
+        gibbon_mode["on"] = s in GIBBON_SCRIPTS
+        if gibbon_mode["on"]:
+            src = src.replace("200_037", "52_916")  # bulk molecules in the report half: every one is present, so weight 1
+            src = src.replace("float(r[f'{ds}_gibbon_value_effective_support'])", "eff_support(k, ds)")
+        g = {"__name__": "__main__", "__file__": str(HERE / s), "eff_support": eff_support}
         exec(compile(src, str(HERE / s), "exec"), g)
     print(stats)
